@@ -46,10 +46,12 @@ No zip needed: Cloud Shell pulls the code straight from GitHub. After creating t
 ```bash
 gh auth login                                            # once: GitHub.com → HTTPS → log in with a browser (private repo)
 git clone https://github.com/Justinsharon/mindsukh-nia.git mindsukh-nia && cd mindsukh-nia
-gcloud config set project YOUR_PROJECT_ID
+gcloud projects list                                     # find your PROJECT_ID (first column, e.g. mindsukh-nia-481203)
+export PROJECT_ID=paste-your-project-id-here             # replace with the real ID, not the project name
+gcloud config set project $PROJECT_ID
 npx -y firebase-tools@latest login --no-localhost        # once
-scripts/setup.sh YOUR_PROJECT_ID                         # then the 2 Firebase console clicks it prints
-python3 scripts/build_rag.py YOUR_PROJECT_ID             # optional: knowledge base on RAG Engine (needs: pip install --user google-cloud-aiplatform)
+scripts/setup.sh $PROJECT_ID                             # then the 2 Firebase console clicks it prints
+python3 scripts/build_rag.py $PROJECT_ID             # optional: knowledge base on RAG Engine (needs: pip install --user google-cloud-aiplatform)
 scripts/run_local.sh                                     # optional smoke test (Web Preview on 8080); also creates server/.venv
 server/.venv/bin/python scripts/gen_audio.py             # English + Hindi guided audios
 server/.venv/bin/python scripts/gen_video.py             # ambient video loops
@@ -61,7 +63,7 @@ Each step is explained below.
 
 ## Step 1 · Create the Google Cloud project (10 min)
 
-1. Open https://console.cloud.google.com/projectcreate → name it `mindsukh-nia` → Create. Note the **project ID**.
+1. Open https://console.cloud.google.com/projectcreate → name it `mindsukh-nia` → Create. Note the **project ID** (shown under the name, often with numbers added, e.g. `mindsukh-nia-481203`). Every command needs the ID, not the name.
 2. Billing → link the billing account that holds your **$100 credits** to this project.
 3. Open **Cloud Shell**: click the `>_` icon at the top right of the Cloud Console (or go to https://shell.cloud.google.com). It runs in your browser and already has the Google Cloud CLI, Node and Python installed and signed in, so you install nothing on your laptop.
 4. Get the code into Cloud Shell from GitHub (the repo is private, so sign in once first):
