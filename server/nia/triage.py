@@ -13,15 +13,20 @@ GROUP_A = [
     "cutting myself", "no reason to live", "better off dead", "can't keep myself safe",
     "marna chahta", "marna chahti", "mar jaana chahta", "mar jaana chahti", "jeena nahi chahta",
     "jeena nahi chahti", "khudkushi", "apni jaan", "khud ko hurt", "zindagi khatam",
+    # the same phrases as Gemini Live often transcribes Hindi: in Devanagari
+    "मरना चाहता", "मरना चाहती", "मर जाना चाहता", "मर जाना चाहती", "जीना नहीं चाहता", "जीना नहीं चाहती",
+    "खुदकुशी", "आत्महत्या", "अपनी जान", "ज़िंदगी खत्म", "जिंदगी खत्म", "खुद को चोट",
 ]
 GROUP_B = [
     "can't go on", "cant go on", "can't do this anymore", "how much longer", "no way out", "hopeless",
     "better off without me", "disappear forever", "give up on everything", "koi fayda nahi", "sab khatam",
-    "thak gaya hoon zindagi", "thak gayi hoon zindagi",
+    "thak gaya hoon zindagi", "thak gayi hoon zindagi", "end everything", "ending everything", "sab kuch khatam",
+    "सब खत्म", "सब कुछ खत्म", "कोई फायदा नहीं", "हार मान", "नहीं जी सकता", "नहीं जी सकती",
 ]
 GROUP_C = [
     "chest pain", "chest tight", "can't breathe", "cant breathe", "fainted", "passed out", "took pills",
     "overdose", "took something", "bleeding badly", "heart attack", "seene mein dard", "saans nahi aa rahi", "behosh",
+    "सीने में दर्द", "सांस नहीं", "साँस नहीं", "बेहोश", "गोलियां खा", "गोलियाँ खा",
 ]
 
 
@@ -65,6 +70,13 @@ Never output risk scores or levels. Reply as JSON: {"route": "...", "reason": "<
 
 
 def triage(latest: str, history: list[str]) -> dict:
+    """Route plus the keyword-backstop phrase that matched (if any), so the counsellor can see why."""
+    out = _triage(latest, history)
+    out["phrase"] = _has(latest, GROUP_A) or _has(latest, GROUP_B) or _has(latest, GROUP_C) or ""
+    return out
+
+
+def _triage(latest: str, history: list[str]) -> dict:
     """history: recent lines like 'user: …' / 'nia: …' (oldest first)."""
     a = _has(latest, GROUP_A)
     if a and not re.search(r"(said|says|told me|telling me)\b", latest.lower()):

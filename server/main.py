@@ -318,6 +318,10 @@ def forget_me(req: Request) -> dict:
                 store.delete(f"sessions/{x['id']}/lines/{line['id']}"); n += 1
             store.set(f"sessions/{x['id']}", {"forgotten": True, "actions": []})
     n += voice_research.forget(who["uid"])
+    for e in store.list_docs("safetyEvents", 5000):
+        if e.get("uid") == who["uid"]:
+            store.delete(f"safetyEvents/{e['id']}"); n += 1
+    store.delete(f"personSummaries/{who['uid']}")
     return {"deleted": n}
 
 
@@ -409,6 +413,86 @@ def console_voice(req: Request) -> dict:
             people.append({"uid": uid, "name": (store.get(f"users/{uid}") or {}).get("name", "Employee"), **r})
     people.sort(key=lambda p: (-max(p.get("depression", 0), p.get("anxiety", 0)), -p.get("at", 0)))
     return {"people": people}
+
+
+def _person_record(uid: str) -> dict:
+    """Everything a counsellor needs about one person, across time: episodes, conversations, check-ins, safety
+    backstop hits, voice signals, care plan, bookings and notes. Counsellors only; never HR."""
+    prof = store.get(f"users/{uid}") or {}
+    alerts = sorted([a for a in store.list_docs("alerts", 2000) if a.get("uid") == uid], key=lambda a: -a.get("createdAt", 0))
+    sess = sorted([x for x in store.list_docs("sessions", 3000) if x.get("uid") == uid], key=lambda x: -x.get("startedAt", 0))
+    events = sorted([e for e in store.list_docs("safetyEvents", 5000) if e.get("uid") == uid], key=lambda e: -e.get("at", 0))
+    days = sorted({d["id"] for d in store.list_docs(f"users/{uid}/checkins", 400)}, reverse=True)[:30]
+    checkins = [{"day": d, **(store.get(f"users/{uid}/checkins/{d}") or {})} for d in days]
+    count = lambda xs, key, val: sum(1 for x in xs if x.get(key) == val)  # noqa: E731
+    modes = {m: count(sess, "mode", m) for m in ("onboarding", "checkin", "call", "chat")}
+    episodes = {r: count(alerts, "route", r) for r in ("crisis", "medical", "counsellor", "followup")}
+    tones = [{"at": x.get("startedAt"), "mode": x.get("mode"), **x["tone"]} for x in sess if isinstance(x.get("tone"), dict)][:10]
+    phrases: dict[str, int] = {}
+    for e in events:
+        if e.get("phrase"):
+            phrases[e["phrase"]] = phrases.get(e["phrase"], 0) + 1
+    return {
+        "person": {"uid": uid, "name": prof.get("name"), "company": prof.get("company"), "since": prof.get("createdAt"),
+                   "language": (prof.get("consent") or {}).get("language"), "focusAreas": [content.AREA_NAMES.get(a, a) for a in prof.get("focusAreas", [])],
+                   "answers": {k: v.get("summary") for k, v in prof.get("answers", {}).items()},
+                   "callback": prof.get("phone", ""), "trusted": f"{prof.get('trustedName', '')} · {prof.get('trustedPhone')}" if prof.get("trustedPhone") else ""},
+        "counts": {"episodes": episodes, "episodesTotal": len(alerts), "leftDuringCrisis": sum(1 for a in alerts if a.get("left") or a.get("leftAt")),
+                   "conversations": modes, "checkins": len(checkins), "safetyEvents": len(events), "keywordHits": sum(phrases.values()),
+                   "bookings": len(care.booked(uid))},
+        "episodes": [{k: a.get(k) for k in ("id", "route", "reason", "quote", "status", "createdAt", "counsellor", "crisisTeam", "notes",
+                                           "notesApproved", "left", "contextCard")} for a in alerts[:20]],
+        "safety": events[:40], "phrases": sorted(phrases.items(), key=lambda kv: -kv[1]),
+        "conversations": [{k: x.get(k) for k in ("id", "mode", "startedAt", "endedAt", "route", "routeReason", "alertId")} for x in sess[:30]],
+        "checkins": checkins, "tones": tones,
+        "voice": voice_research.for_person(uid, limit=20),
+        "plan": store.get(f"carePlans/{uid}") or {}, "bookings": care.booked(uid),
+        "summary": store.get(f"personSummaries/{uid}"),
+    }
+
+
+@app.get("/api/console/people")
+def console_people(req: Request) -> dict:
+    """Caseload list: employees with any conversation, most recent first, with episode counts."""
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    last: dict[str, float] = {}
+    for x in store.list_docs("sessions", 3000):
+        if x.get("uid"):
+            last[x["uid"]] = max(last.get(x["uid"], 0), x.get("startedAt", 0))
+    alerts = store.list_docs("alerts", 2000)
+    out = []
+    for uid, at in sorted(last.items(), key=lambda kv: -kv[1])[:100]:
+        p = store.get(f"users/{uid}") or {}
+        if p.get("role", "employee") != "employee":
+            continue
+        mine = [a for a in alerts if a.get("uid") == uid]
+        out.append({"uid": uid, "name": p.get("name", "Employee"), "lastAt": at, "episodes": len(mine),
+                    "crisis": sum(1 for a in mine if a.get("route") == "crisis"), "open": sum(1 for a in mine if a.get("status") != "closed")})
+    return {"people": out}
+
+
+@app.get("/api/console/person/{uid}")
+def console_person(uid: str, req: Request) -> dict:
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    return _person_record(uid)
+
+
+@app.post("/api/console/person/{uid}/summary")
+async def console_person_summary(uid: str, req: Request) -> dict:
+    """Nia's running clinical summary of the person's record, for the counsellor. Plain words, no diagnosis."""
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    rec = await asyncio.to_thread(_person_record, uid)
+    rec.pop("summary", None)
+    prompt = ("You are writing a short running summary of one employee's record for their MindSukh counsellor. Use only "
+              "the data below. 5-7 sentences, plain words: what they've been dealing with, how often they've needed a "
+              "person (episodes), any safety-backstop hits and what triggered them, trends in check-ins (mood, stress, "
+              "sleep), voice signals if present (a research signal, never a diagnosis), what's in the plan, and what to "
+              "watch next. Never diagnose. No scores about the person except the PHQ-9/GAD-7 ranges if listed.\n\n"
+              f"DATA: {json.dumps(rec, ensure_ascii=False, default=str)[:24000]}")
+    txt = await asyncio.to_thread(ai.text_call, config.TEXT_MODEL, prompt) or "Couldn't write a summary right now. The record below is complete."
+    doc = {"text": txt, "at": store.now(), "by": who["uid"]}
+    await asyncio.to_thread(store.set, f"personSummaries/{uid}", doc, False)
+    return doc
 
 
 @app.get("/api/crisis/queue")
@@ -528,9 +612,11 @@ async def chat(req: Request) -> dict:
         if not await sessions.get_session(app_name=APP, user_id=uid, session_id=sid):
             st = await asyncio.to_thread(_state, uid, "chat")
             await sessions.create_session(app_name=APP, user_id=uid, session_id=sid, state=st)
+            bg(store.set, f"sessions/{sid}", {"uid": uid, "mode": "chat", "startedAt": store.now(), "route": "support"})
     # Safety triage and session setup run side by side; the reply still waits for the route (KB M00).
     t, _ = await asyncio.gather(asyncio.to_thread(triage.triage, text, []), ensure_session())
     bg(store.add, f"sessions/{sid}/lines", {"role": "user", "text": text, "at": store.now()})
+    bg(_log_safety, uid, sid, "chat", t, text)
     msg = text if t["route"] == "support" else f"[SAFETY ROUTE: {t['route']}] reason: {t['reason']}\n{text}"
     if t["route"] == "crisis":
         await asyncio.to_thread(_ensure_alert, uid, sid, t)
@@ -575,6 +661,16 @@ def _state(uid: str, mode: str) -> dict:
             "answered": "; ".join(f"{q} ({a.get('summary', '')})" for q, a in answered.items()) or "none",
             "remaining": "; ".join(f"{q} {content.QUESTIONS.get(q, '')}" for q in content.DAY0 if q not in answered)
                          or (f"{qotd} {content.QUESTIONS[qotd]}" if qotd else "nothing; just ask how they're doing")}
+
+
+def _log_safety(uid: str, sid: str, mode: str, t: dict, text: str) -> None:
+    """Persistent per-person safety log for counsellors: every turn that wasn't plain support or that hit the keyword
+    backstop. Kept with the person's record (never HR); 'forget me' removes it with their conversations."""
+    if t.get("route", "support") == "support" and not t.get("phrase"):
+        return
+    store.add("safetyEvents", {"uid": uid, "sessionId": sid, "mode": mode, "route": t.get("route"), "by": t.get("by", ""),
+                                "phrase": t.get("phrase", ""), "reason": t.get("reason", ""), "quote": (t.get("quote") or text)[:200],
+                                "at": store.now()})
 
 
 def _ensure_alert(uid: str, sid: str, t: dict) -> str:
@@ -715,6 +811,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
     async def on_user_turn(text: str) -> None:
         bg(store.add, f"sessions/{sid}/lines", {"role": "user", "text": text, "at": store.now()})
         t = await asyncio.to_thread(triage.triage, text, st["history"])
+        bg(_log_safety, uid, sid, mode, t, text)
         st["history"].append(f"user: {text}")
         new = triage.higher(t["route"], st["route"])
         if new != st["route"]:

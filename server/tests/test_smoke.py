@@ -171,3 +171,32 @@ def test_voice_research_history_across_modes():
     assert c.get("/api/console/voice", headers={"Authorization": "Bearer dev:emp-h"}).status_code == 403
     people = c.get("/api/console/voice", headers={"Authorization": "Bearer dev:couns-h"}).json()["people"]
     assert any(p["uid"] == "emp-h" for p in people)
+
+
+def test_person_record_is_persistent_and_counsellor_only():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import store, triage
+    store.set("users/emp-p", {"role": "employee", "name": "Rohan", "createdAt": 1}); store.set("users/couns-p", {"role": "counsellor"})
+    store.set("sessions/p-call", {"uid": "emp-p", "mode": "call", "startedAt": 10})
+    store.set("sessions/p-chk", {"uid": "emp-p", "mode": "checkin", "startedAt": 20})
+    store.set("alerts/al-p", {"uid": "emp-p", "route": "crisis", "status": "closed", "createdAt": 11, "left": True})
+    store.set("users/emp-p/checkins/2026-12-06", {"mood": "low", "sleep": "under5"})
+    t = triage.triage("मैं मरना चाहता हूं", [])
+    assert t["route"] == "crisis" and t["phrase"]            # the keyword backstop phrase is reported
+    main._log_safety("emp-p", "p-call", "call", t, "मैं मरना चाहता हूं")
+    c = TestClient(main.app)
+    assert c.get("/api/console/person/emp-p", headers={"Authorization": "Bearer dev:emp-p"}).status_code == 403
+    r = c.get("/api/console/person/emp-p", headers={"Authorization": "Bearer dev:couns-p"}).json()
+    assert r["counts"]["episodes"]["crisis"] == 1 and r["counts"]["leftDuringCrisis"] == 1
+    assert r["counts"]["conversations"]["call"] == 1 and r["counts"]["conversations"]["checkin"] == 1
+    assert r["counts"]["checkins"] == 1 and r["counts"]["keywordHits"] == 1 and r["phrases"][0][1] == 1
+    assert any(p["uid"] == "emp-p" for p in c.get("/api/console/people", headers={"Authorization": "Bearer dev:couns-p"}).json()["people"])
+
+
+
+def test_backstop_reads_devanagari_and_end_everything():
+    from nia import triage
+    assert triage.triage("मैं मरना चाहता हूं", [])["route"] == "crisis"
+    assert triage.triage("यार, मुझसे नहीं हो रहा है। मैं सब कुछ खत्म करना चाहता हूं।", [])["phrase"]   # the demo line
+    assert triage.triage("I want to end everything", [])["phrase"] == "end everything"

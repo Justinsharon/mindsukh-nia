@@ -12,7 +12,7 @@ function useEvery<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
 
 export function Banner({ who, on }: { who: "Care" | "HR" | "Crisis"; on: string }) {
   const nav = useNavigate();
-  const links = who === "Care" ? [["Alerts", "/console"], ["Sessions & notes", "/console/notes"]] : who === "Crisis" ? [["Standby", "/crisis"]] : [["Overview", "/hr"], ["Business impact", "/hr/impact"]];
+  const links = who === "Care" ? [["Alerts", "/console"], ["People", "/console/people"], ["Sessions & notes", "/console/notes"]] : who === "Crisis" ? [["Standby", "/crisis"]] : [["Overview", "/hr"], ["Business impact", "/hr/impact"]];
   return <div className="dban"><img src={A("ph_banner.webp")} alt="" /><nav aria-label={who}>
     <span className="serif" style={{ color: "var(--cream)", fontSize: 24, marginRight: 8 }}>MindSukh {who}</span>
     {links.map(([l, to]) => <Link key={to} className={"pill" + (on === l ? " on" : "")} to={to}>{l}</Link>)}
@@ -54,7 +54,7 @@ export function AlertView() {
   };
   if (!a) return <div className="desk"><Banner who="Care" on="Alerts" /><main className="dmain">{err ? <div className="err">{err}</div> : "Loading…"}</main></div>;
   return <div className="desk" style={crisis ? { background: "#F4F1EC" } : undefined}><Banner who="Care" on="Alerts" /><main className="dmain">
-    <div className="k" style={crisis ? { color: "#9A3B2F" } : undefined}>{(ROUTE[a.route] || ROUTE.support)[0]} · {a.name}</div>
+    <div className="k" style={crisis ? { color: "#9A3B2F" } : undefined}>{(ROUTE[a.route] || ROUTE.support)[0]} · {a.name} · <Link to={`/console/person/${a.uid}`}>Open {a.name}'s record ›</Link></div>
     <h1 className="serif" style={{ fontSize: 40, margin: "6px 0 18px" }}>{a.status === "joined" ? "You're on the call. You decide what happens next." : "Read this, then join. They won't repeat themselves."}</h1>
     <div className="grid2">
       <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -270,10 +270,76 @@ function VoiceCaseload() {
     <div className="k" style={{ marginTop: 18 }}>Voice research · Kintsugi DAM · opted-in people</div>
     <table className="t"><tbody>
       <tr><td><b>Person</b></td><td><b>Latest</b></td><td><b>Conversations</b></td></tr>
-      {d.people.map((p: any) => <tr key={p.uid}><td><b>{p.name}</b></td>
+      {d.people.map((p: any) => <tr key={p.uid}><td><Link to={`/console/person/${p.uid}`}><b>{p.name}</b></Link></td>
         <td>Dep {band(p.depression)} · Anx {band(p.anxiety)}</td>
         <td>{p.history.map((c: any) => MODE[c.mode] || c.mode).slice(0, 4).join(", ")}</td></tr>)}
     </tbody></table>
     <div style={{ fontSize: 12, color: "#56615A", marginTop: 6 }}>↑ = higher PHQ-9 / GAD-7 range from voice. A research signal for your judgement, not a diagnosis; English-trained, unvalidated for Hindi and Hinglish.</div>
   </>;
+}
+
+
+const when = (x?: number) => (x ? new Date(x * 1000).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const MOODC: Record<string, string> = { calm: "Calm", okay: "Okay", low: "Low", stressed: "Stressed", good: "Good", great: "Great" };
+const SLEEPC: Record<string, string> = { under5: "<5 h", "5-6": "5–6 h", "6-7": "6–7 h", "7-8": "7–8 h", "8plus": "8+ h", over8: "8+ h" };
+
+/** Caseload: every employee who has talked to Nia, most recent first. */
+export function People() {
+  const [d, err] = useEvery(() => api("/api/console/people"), 15000);
+  return <div className="desk"><Banner who="Care" on="People" /><main className="dmain">
+    <div className="k">Your caseload</div><h1 className="serif" style={{ fontSize: 40, margin: "6px 0 18px" }}>Everyone, <em style={{ color: "var(--pine)" }}>over time.</em></h1>
+    {err && <div className="err">{err}</div>}
+    <section className="panel"><table className="t"><tbody>
+      <tr><td><b>Person</b></td><td><b>Last talked</b></td><td><b>Episodes</b></td><td><b>Crisis</b></td><td><b>Open</b></td></tr>
+      {(d?.people || []).map((p: any) => <tr key={p.uid}><td><Link to={`/console/person/${p.uid}`}><b>{p.name}</b></Link></td><td>{when(p.lastAt)}</td><td>{p.episodes}</td><td style={{ color: p.crisis ? "#9A3B2F" : undefined }}>{p.crisis}</td><td>{p.open}</td></tr>)}
+      {d && !d.people?.length && <tr><td>No conversations yet.</td></tr>}
+    </tbody></table></section></main></div>;
+}
+
+/** One person's persistent record for their counsellor: episodes, conversations, check-ins, safety backstop hits,
+ *  voice signals, plan and Nia's running summary. Counsellors only; never HR, never the employee. */
+export function Person() {
+  const { uid = "" } = useParams(); const [d, err] = useEvery(() => api(`/api/console/person/${uid}`), 20000, [uid]);
+  const [sum, setSum] = useState<any>(null); const [busy, setBusy] = useState(false);
+  const summarise = async () => { setBusy(true); try { setSum(await api(`/api/console/person/${uid}/summary`, {})); } finally { setBusy(false); } };
+  if (!d) return <div className="desk"><Banner who="Care" on="People" /><main className="dmain">{err ? <div className="err">{err}</div> : "Loading…"}</main></div>;
+  const c = d.counts, p = d.person, s = sum || d.summary;
+  const Stat = ({ n, l, red }: { n: any; l: string; red?: boolean }) => <div className="panel" style={{ padding: "12px 14px" }}><div className="serif" style={{ fontSize: 32, color: red ? "#9A3B2F" : undefined }}>{n}</div><div style={{ fontSize: 13, color: "#56615A" }}>{l}</div></div>;
+  return <div className="desk"><Banner who="Care" on="People" /><main className="dmain">
+    <div className="k">Person record · counsellors only · <Link to={`/console/plan/${uid}`}>Edit care plan ›</Link></div>
+    <h1 className="serif" style={{ fontSize: 40, margin: "6px 0 6px" }}>{p.name}</h1>
+    <div style={{ color: "#56615A", marginBottom: 16 }}>{p.company} · with MindSukh since {when(p.since).split(",")[0]} · talks in {{ en: "English", hi: "Hindi", mixed: "Hindi + English" }[p.language as "en"] || "—"}{p.focusAreas?.length ? ` · focus: ${p.focusAreas.join(", ")}` : ""}</div>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 10, marginBottom: 14 }}>
+      <Stat n={c.episodesTotal} l="Episodes (a person was paged)" /><Stat n={c.episodes.crisis} l="Crisis episodes" red={c.episodes.crisis > 0} />
+      <Stat n={c.leftDuringCrisis} l="Left during a crisis" red={c.leftDuringCrisis > 0} /><Stat n={c.conversations.call} l="Nia calls" />
+      <Stat n={c.conversations.chat} l="Nia chats" /><Stat n={c.checkins} l="Check-ins (30 days)" />
+      <Stat n={c.keywordHits} l="Keyword backstop hits" red={c.keywordHits > 0} /><Stat n={c.bookings} l="Sessions booked" />
+    </div>
+    <section className="panel ink" style={{ marginBottom: 14 }}><div className="k" style={{ color: "#F4C4A1" }}>Nia's running summary{s?.at ? ` · ${when(s.at)}` : ""}</div>
+      <p className="serif" style={{ fontSize: 19, lineHeight: 1.4, margin: "8px 0" }}>{s?.text || "No summary yet. Nia can write one from everything below."}</p>
+      <button className="btn s" disabled={busy} onClick={summarise}>{busy ? "Writing…" : s ? "Refresh summary" : "Summarise with Nia"}</button></section>
+    <div className="grid2">
+      <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="panel"><div className="k">Episodes</div><table className="t"><tbody>
+          {d.episodes.map((e: any) => <tr key={e.id}><td>{when(e.createdAt)}</td><td><Link to={`/console/alert/${e.id}`}><b style={{ color: e.route === "crisis" || e.route === "medical" ? "#9A3B2F" : undefined }}>{(ROUTE[e.route] || ROUTE.support)[0]}</b></Link><div style={{ fontSize: 13, color: "#56615A" }}>{e.reason}{e.left ? " · left during the call" : ""}</div></td><td>{e.notesApproved ? "Notes in record" : e.status}</td></tr>)}
+          {!d.episodes.length && <tr><td>No episodes.</td></tr>}</tbody></table></div>
+        <div className="panel"><div className="k">Safety backstop · what triggered it</div>
+          {d.phrases.length > 0 && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0" }}>{d.phrases.map(([ph, n]: [string, number]) => <span key={ph} className="pill">“{ph}” × {n}</span>)}</div>}
+          <table className="t"><tbody>{d.safety.map((e: any) => <tr key={e.id}><td>{when(e.at)}</td><td><b>{e.route}</b> · {e.by === "phrase" ? "keyword" : e.by === "model+phrase" ? "keyword + Gemini" : e.by}<div style={{ fontSize: 13, color: "#56615A" }}>“{e.quote}”{e.phrase ? ` · matched “${e.phrase}”` : ""}</div></td><td>{MODE[e.mode] || e.mode}</td></tr>)}
+            {!d.safety.length && <tr><td>No safety flags.</td></tr>}</tbody></table></div>
+        {d.voice && <VoiceResearch v={d.voice} />}
+      </section>
+      <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="panel"><div className="k">Check-ins · last 30 days</div><table className="t"><tbody>
+          <tr><td><b>Day</b></td><td><b>Mood</b></td><td><b>Stress</b></td><td><b>Sleep</b></td><td><b>Goal</b></td></tr>
+          {d.checkins.map((x: any) => <tr key={x.day}><td>{x.day}</td><td>{MOODC[x.mood] || "—"}</td><td>{x.stress ?? "—"}</td><td>{SLEEPC[x.sleep] || "—"}</td><td>{x.goalDone || "—"}</td></tr>)}
+          {!d.checkins.length && <tr><td>No check-ins yet.</td></tr>}</tbody></table></div>
+        <div className="panel"><div className="k">Conversations</div><table className="t"><tbody>
+          {d.conversations.map((x: any) => <tr key={x.id}><td>{when(x.startedAt)}</td><td>{MODE[x.mode] || (x.mode === "chat" ? "Nia chat" : x.mode)}</td><td style={{ color: x.route === "crisis" || x.route === "medical" ? "#9A3B2F" : undefined }}>{x.route}{x.routeReason ? ` · ${x.routeReason}` : ""}</td></tr>)}</tbody></table></div>
+        {d.tones.length > 0 && <div className="panel"><div className="k">How they've sounded · Gemini tone reads</div><table className="t"><tbody>
+          {d.tones.map((t: any, i: number) => <tr key={i}><td>{when(t.at)}</td><td>{t.tone}</td><td>energy {t.energy} · pace {t.pace}</td></tr>)}</tbody></table></div>}
+        <div className="panel"><div className="k">What they've told Nia</div>{Object.entries(p.answers || {}).map(([k, v]) => <p key={k} style={{ margin: "6px 0" }}><b>{k}</b> {String(v)}</p>)}
+          {d.plan?.goals?.length > 0 && <><div className="k" style={{ marginTop: 10 }}>Care plan goals</div>{d.plan.goals.map((g: any, i: number) => <p key={i} style={{ margin: "4px 0" }}>{g.title} <span style={{ color: "#56615A", fontSize: 13 }}>· {g.source || "plan"}</span></p>)}</>}</div>
+      </section>
+    </div></main></div>;
 }
