@@ -16,7 +16,7 @@ gcloud run deploy mindsukh --project "${PROJECT}" --region "${REGION}" --source 
 
 URL=$(gcloud run services describe mindsukh --project "${PROJECT}" --region "${REGION}" --format='value(status.url)')
 echo; echo "Live at: ${URL}"
-echo "Health: $(curl -s "${URL}/healthz")"
+echo "Health: $(curl -s "${URL}/api/health")"
 # Scheduled jobs: nightly BigQuery aggregates (02:00 IST) and daily follow-ups + nudges (10:00 IST)
 if [ -n "${TASKS_TOKEN:-}" ]; then
   for JOB in "nightly|0 2 * * *" "daily|0 10 * * *"; do

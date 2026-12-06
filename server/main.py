@@ -581,7 +581,8 @@ def rtc_get(alert_id: str, req: Request) -> dict:
 
 
 # ---------------------------------------------------------------- web app
-@app.get("/healthz")
+@app.get("/api/health")
+@app.get("/healthz")  # Cloud Run reserves paths ending in "z"; use /api/health on Cloud Run
 def healthz() -> dict:
     return {"ok": True, "live_model": config.LIVE_MODEL, "offline": config.OFFLINE}
 

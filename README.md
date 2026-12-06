@@ -135,7 +135,7 @@ server/.venv/bin/python scripts/gen_video.py     # 4 silent 9:16 nature loops wi
 ```bash
 scripts/deploy.sh
 ```
-Prints the live URL and `/healthz`. Then add the URL's domain in Firebase → Authentication → Settings → **Authorized domains** (once).
+Prints the live URL and the `/api/health` check. Then add the URL's domain in Firebase → Authentication → Settings → **Authorized domains** (once).
 
 The deploy also creates two Cloud Scheduler jobs (Mumbai, IST):
 - `mindsukh-nightly` at 02:00 loads pseudonymous check-in and escalation rows into BigQuery dataset `mindsukh` and writes the team aggregates the HR dashboard reads. Until a company has 10 or more people, the demo numbers stay on screen.

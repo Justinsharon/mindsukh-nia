@@ -15,7 +15,7 @@ def setup_module():
 
 
 def test_health_and_config():
-    assert c.get("/healthz").status_code == 200
+    assert c.get("/api/health").status_code == 200
     assert "demoLibrary" in c.get("/api/config").json()
 
 
