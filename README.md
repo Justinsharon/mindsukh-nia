@@ -147,6 +147,8 @@ Cloud Run is pinned to **1 instance** (min 1, max 1): live sessions, chat sessio
 
 ## Step 5b · Git and CI/CD (10 min, once)
 
+> **Status:** auto-deploy is on for project `mindskuh` (trigger `mindsukh-main`, asia-south1). Every push to `main` goes live in about 5 minutes. Watch builds at https://console.cloud.google.com/cloud-build/builds;region=asia-south1?project=mindskuh
+
 The code lives at https://github.com/Justinsharon/mindsukh-nia (private).
 - **Private repo?** Run `gh auth login` in Cloud Shell first (choose GitHub.com → HTTPS → log in with a browser).
 - **Clone in Cloud Shell:** `git clone https://github.com/Justinsharon/mindsukh-nia.git mindsukh-nia && cd mindsukh-nia`. Then run Step 2 there; `server/.env` stays local and is git-ignored.
