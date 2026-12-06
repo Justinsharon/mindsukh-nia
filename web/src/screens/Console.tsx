@@ -103,7 +103,7 @@ function AskHR() {
     try { const r = await api("/api/hr/ask", { question: text }); setLog((l) => [...l, { q: text, a: r.answer, refused: r.refused }]); }
     catch (e: any) { setLog((l) => [...l, { q: text, a: e.message || "Couldn't answer right now." }]); } finally { setBusy(false); } };
   return <div className="panel" style={{ marginTop: 14 }}><div className="k">Ask about your people · Gemini, aggregates only</div>
-    {log.map((m, i) => <div key={i} style={{ margin: "10px 0" }}><b>{m.q}</b><p style={{ margin: "4px 0", color: m.refused ? "#9A3B2F" : undefined }}>{m.a}</p></div>)}
+    {log.map((m, i) => <div key={i} style={{ margin: "10px 0" }}><b>{m.q}</b><div style={{ margin: "4px 0", color: m.refused ? "#9A3B2F" : undefined }}><Rich text={m.a} /></div></div>)}
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>{["Which team needs attention?", "Is support use going up?", "What should we try next month?"].map((s) => <button key={s} className="pill" disabled={busy} onClick={() => ask(s)}>{s}</button>)}</div>
     <form onSubmit={(e) => { e.preventDefault(); ask(q); }} style={{ display: "flex", gap: 8 }}><input aria-label="Your question" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about trends or teams. Never about a person." style={{ flex: 1, minHeight: 48, borderRadius: 14, border: "1px solid #D9D2C8", padding: "0 14px", font: "inherit" }} /><button className="btn p" disabled={busy}>{busy ? "Thinking…" : "Ask"}</button></form></div>;
 }
@@ -218,4 +218,13 @@ export function Impact() {
         <div style={{ display: "flex", gap: 8, fontSize: 13 }}><span style={{ flex: 1 }}>MindSukh cost · 1.0×</span><span style={{ flex: 1 }}>Avoided cost · {mind ? (avoided / mind).toFixed(1) : "–"}×</span></div>
         <button className="btn s" style={{ marginTop: 14, color: "var(--cream)", borderColor: "rgba(251,246,240,.5)" }} onClick={() => print()}>Download for finance (PDF)</button></section>
     </div></main></div>;
+}
+
+
+/** Shows a short Gemini answer cleanly: bold for **text**, one line per numbered point, no stray markdown. */
+function Rich({ text }: { text: string }) {
+  const t = String(text || "").replace(/(^|[.:!?*])\s+(\d)\.\s+(?=[A-Z*])/g, "$1\n$2. ").replace(/\s*(\*\*[^*]{2,40}:\*\*)\s*(?=\n|$)/g, "\n$1").replace(/^#+\s*/gm, "").replace(/^[*-]\s+/gm, "• ");
+  const lines = t.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const inline = (l: string) => l.split(/(\*\*[^*]+\*\*)/g).map((part, i) => part.startsWith("**") && part.endsWith("**") ? <b key={i}>{part.slice(2, -2)}</b> : <span key={i}>{part.replace(/\*/g, "")}</span>);
+  return <>{lines.map((l, i) => <p key={i} style={{ margin: i ? "6px 0 0" : 0, paddingLeft: /^(\d+\.|•)/.test(l) ? 4 : 0 }}>{inline(l)}</p>)}</>;
 }
