@@ -17,13 +17,8 @@ def _pid(uid: str) -> str:  # pseudonymous id: BigQuery never sees Firebase uids
 
 
 def _checkins(uid: str, days: int = 60) -> list[dict]:
-    out, today = [], datetime.date.today()
-    for i in range(days):
-        d = (today - datetime.timedelta(days=i)).isoformat()
-        c = store.get(f"users/{uid}/checkins/{d}")
-        if c:
-            out.append({"day": d, **c})
-    return out
+    from .journey import checkins  # one query per person, not one read per day
+    return checkins(uid, days)
 
 
 def _index(rows: list[dict]) -> int | None:
@@ -59,6 +54,8 @@ def nightly() -> dict:
     from . import research  # paired voice clips + questionnaires (research opt-in only) → BigQuery voice_pairs
     pairs = research.pairs()
     store.set("research/summary", research.metrics(), merge=False)
+    from . import journey  # HR patterns are heavy: compute once a night, the endpoint reads this copy
+    store.set(f"patterns/{config.COMPANY}", {**journey.patterns(), "at": store.now()}, merge=False)
     if pairs and not config.OFFLINE:
         try:
             from google.cloud import bigquery

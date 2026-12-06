@@ -25,14 +25,28 @@ def _today() -> datetime.date:
 
 
 def checkins(uid: str, days: int = 30) -> list[dict]:
-    """Newest first, one row per day that has a check-in."""
-    out, t = [], _today()
-    for i in range(days):
-        d = (t - datetime.timedelta(days=i)).isoformat()
-        c = store.get(f"users/{uid}/checkins/{d}")
-        if c:
-            out.append({"day": d, **c})
-    return out
+    """Newest first, one row per day that has a check-in. One query per person (the doc id is the ISO day)."""
+    cut = (_today() - datetime.timedelta(days=days - 1)).isoformat()
+    rows = [{**{k: v for k, v in c.items() if k != "id"}, "day": c["id"]} for c in store.list_docs(f"users/{uid}/checkins", 400)
+            if len(c.get("id", "")) == 10 and c["id"] >= cut]
+    return sorted(rows, key=lambda r: r["day"], reverse=True)
+
+
+_CACHE: dict[str, tuple[float, object]] = {}
+
+
+def cached(key: str, ttl: float, fn):
+    """Small in-process cache for heavy dashboard reads (HR patterns, research metrics, outcomes, signs)."""
+    hit = _CACHE.get(key)
+    if hit and store.now() - hit[0] < ttl:
+        return hit[1]
+    val = fn(); _CACHE[key] = (store.now(), val)
+    return val
+
+
+def bust(*keys: str) -> None:
+    for k in keys:
+        _CACHE.pop(k, None)
 
 
 def _avg(xs: list[float]) -> float | None:
@@ -119,7 +133,13 @@ RULES = [
 ]
 
 
-def signs(uid: str) -> list[dict]:
+def _preload() -> dict:
+    return {"events": store.list_docs("safetyEvents", 5000), "voice": store.list_docs("voiceResearch", 5000),
+            "bookings": store.list_docs("bookings", 5000), "alerts": store.list_docs("alerts", 5000)}
+
+
+def signs(uid: str, pre: dict | None = None) -> list[dict]:
+    pre = pre or _preload()
     rows = checkins(uid, 14)
     out = []
     last3 = [r for r in rows[:3]]
@@ -134,17 +154,17 @@ def signs(uid: str) -> list[dict]:
         if gap >= 2 and run >= 3:
             out.append({"id": "quiet", "text": f"Check-ins stopped {gap} days ago after a run of {run}"})
     week = store.now() - 7 * DAY
-    hits = [e for e in store.list_docs("safetyEvents", 5000) if e.get("uid") == uid and e.get("at", 0) >= week and e.get("phrase")]
+    hits = [e for e in pre["events"] if e.get("uid") == uid and e.get("at", 0) >= week and e.get("phrase")]
     if hits:
         out.append({"id": "keyword", "text": f"“{hits[0]['phrase']}” in {len(hits)} message{'s' if len(hits) > 1 else ''} this week (keyword backstop)"})
     prof = store.get(f"users/{uid}") or {}
     if (prof.get("consent") or {}).get("voiceResearch"):
-        v = sorted([d for d in store.list_docs("voiceResearch", 5000) if d.get("uid") == uid], key=lambda d: -d.get("at", 0))
+        v = sorted([d for d in pre["voice"] if d.get("uid") == uid], key=lambda d: -d.get("at", 0))
         if len(v) >= 2:
             cur = max(v[0].get("depression", 0), v[0].get("anxiety", 0)); prev = max(v[-1].get("depression", 0), v[-1].get("anxiety", 0))
             if cur > prev:
                 out.append({"id": "voice", "text": "Voice signal higher than at the start (research signal, not a diagnosis)"})
-    if any(b.get("uid") == uid and b.get("status") == "missed" and b.get("at", 0) >= store.now() - 14 * DAY for b in store.list_docs("bookings", 5000)):
+    if any(b.get("uid") == uid and b.get("status") == "missed" and b.get("at", 0) >= store.now() - 14 * DAY for b in pre["bookings"]):
         out.append({"id": "missed", "text": "Missed a booked session"})
     return out
 
@@ -158,11 +178,11 @@ def improving(uid: str) -> str:
 
 def run_signs() -> int:
     """Daily: recompute signs for every employee. Keeps the counsellor's status (asked/offered/watch) while the signs last."""
-    n = 0
+    n = 0; pre = _preload()
     for u in store.list_docs("users", 5000):
         if u.get("role", "employee") != "employee" or not u.get("consent"):
             continue
-        s = signs(u["id"]); imp = improving(u["id"]) if not s else ""
+        s = signs(u["id"], pre); imp = improving(u["id"]) if not s else ""
         cur = store.get(f"signs/{u['id']}") or {}
         if s or imp:
             store.set(f"signs/{u['id']}", {"uid": u["id"], "name": u.get("name", "Employee"), "signs": s, "improving": imp,
@@ -196,18 +216,21 @@ def sign_action(uid: str, action: str, counsellor: str) -> dict:
 LEVELS = {"self": "Self-help with Nia", "counsellor": "Counsellor sessions", "psychiatrist": "Psychiatrist review"}
 
 
-def level(uid: str, bookings: list[dict] | None = None) -> str:
-    prof = store.get(f"users/{uid}") or {}
+def level(uid: str, bookings: list[dict] | None = None, prof: dict | None = None) -> str:
+    prof = prof if prof is not None else (store.get(f"users/{uid}") or {})
     if (prof.get("support") or {}).get("level"):
         return prof["support"]["level"]
     bs = bookings if bookings is not None else care.booked(uid)
     return "counsellor" if bs else "self"
 
 
-def suggestion(uid: str, lvl: str) -> dict | None:
+def suggestion(uid: str, lvl: str, all_alerts: list[dict] | None = None) -> dict | None:
+    if lvl != "counsellor":
+        return None
     rows = checkins(uid, 28)
     if lvl == "counsellor":
-        alerts = [a for a in store.list_docs("alerts", 2000) if a.get("uid") == uid and a.get("createdAt", 0) >= store.now() - 28 * DAY]
+        alerts = [a for a in (all_alerts if all_alerts is not None else store.list_docs("alerts", 2000))
+                  if a.get("uid") == uid and a.get("createdAt", 0) >= store.now() - 28 * DAY]
         if len(rows) >= 12 and (_avg(_stress(rows)) or 10) <= 4.5 and not alerts:
             return {"kind": "down", "to": "fortnightly", "text": f"4 good weeks: stress about {_avg(_stress(rows))}, no hard days needing a person"}
         recent = _stress(rows[:14])
@@ -218,14 +241,14 @@ def suggestion(uid: str, lvl: str) -> dict | None:
 
 def outcomes() -> dict:
     users = [u for u in store.list_docs("users", 5000) if u.get("role", "employee") == "employee" and u.get("consent")]
-    bookings = store.list_docs("bookings", 5000)
+    bookings = store.list_docs("bookings", 5000); alerts = store.list_docs("alerts", 5000)
     counts = {k: 0 for k in LEVELS}
     suggestions = []
     for u in users:
         mine = [b for b in bookings if b.get("uid") == u["id"] and b.get("status") == "booked"]
-        lv = level(u["id"], mine); counts[lv] = counts.get(lv, 0) + 1
+        lv = level(u["id"], mine, u); counts[lv] = counts.get(lv, 0) + 1
         sup = u.get("support") or {}
-        sg = sup.get("suggestion") if sup.get("suggestion", {}).get("status") in ("offered", "accepted", "kept") else suggestion(u["id"], lv)
+        sg = sup.get("suggestion") if sup.get("suggestion", {}).get("status") in ("offered", "accepted", "kept") else suggestion(u["id"], lv, alerts)
         if sg:
             suggestions.append({"uid": u["id"], "name": u.get("name", "Employee"), "level": lv, **sg})
     fus = [f for f in store.list_docs("followups", 2000)]

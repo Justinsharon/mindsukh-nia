@@ -5,8 +5,14 @@ import { startCall } from "../lib/rtc";
 import { A, Phone, Logo, Ic } from "../ui";
 
 function useEvery<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
+  // Polls one request at a time (the next starts only after the last finished) and pauses while the tab is hidden,
+  // so slow reads never pile up on the server.
   const [v, setV] = useState<T | null>(null); const [err, setErr] = useState("");
-  useEffect(() => { let on = true; const tick = () => fn().then((x) => on && (setV(x), setErr(""))).catch((e) => on && setErr(e.message)); tick(); const t = setInterval(tick, ms); return () => { on = false; clearInterval(t); }; }, deps); // eslint-disable-line
+  useEffect(() => { let on = true; let first = true; let t: ReturnType<typeof setTimeout>;
+    const tick = async () => { if (!on) return;
+      if (document.visibilityState === "visible" || first) { first = false; try { const x = await fn(); if (on) { setV(x); setErr(""); } } catch (e: any) { if (on) setErr(e.message); } }
+      if (on) t = setTimeout(tick, ms); };
+    tick(); return () => { on = false; clearTimeout(t); }; }, deps); // eslint-disable-line
   return [v, err] as const;
 }
 
@@ -120,7 +126,7 @@ function AskHR() {
 }
 
 export function HR() {
-  const [d, err] = useEvery(() => api("/api/hr/overview"), 15000);
+  const [d, err] = useEvery(() => api("/api/hr/overview"), 60000);
   const idx: [string, number][] = d?.index || [["Jun", 52], ["Jul", 54], ["Aug", 57], ["Sep", 61], ["Oct", 64], ["Nov", 68]];
   const sup: [string, string][] = d?.supported || [["Nia only", "71%"], ["Counsellor", "24%"], ["Urgent help", "5%"]];
   return <div className="desk"><Banner who="HR" on="Overview" /><main className="dmain">
@@ -309,7 +315,7 @@ export function People() {
 /** One person's persistent record for their counsellor: episodes, conversations, check-ins, safety backstop hits,
  *  voice signals, plan and Nia's running summary. Counsellors only; never HR, never the employee. */
 export function Person() {
-  const { uid = "" } = useParams(); const [d, err] = useEvery(() => api(`/api/console/person/${uid}`), 20000, [uid]);
+  const { uid = "" } = useParams(); const [d, err] = useEvery(() => api(`/api/console/person/${uid}`), 60000, [uid]);
   const [sum, setSum] = useState<any>(null); const [busy, setBusy] = useState(false);
   const summarise = async () => { setBusy(true); try { setSum(await api(`/api/console/person/${uid}/summary`, {})); } finally { setBusy(false); } };
   if (!d) return <div className="desk"><Banner who="Care" on="People" /><main className="dmain">{err ? <div className="err">{err}</div> : "Loading…"}</main></div>;
@@ -375,7 +381,7 @@ export function Person() {
 
 /** C7 · Early signs: reach out before it becomes a crisis. Draft rules, awaiting clinical sign-off. */
 export function EarlySigns() {
-  const [d, err] = useEvery(() => api("/api/console/signs"), 20000); const [done, setDone] = useState<Record<string, string>>({});
+  const [d, err] = useEvery(() => api("/api/console/signs"), 60000); const [done, setDone] = useState<Record<string, string>>({});
   const act = async (uid: string, a: string) => { await api(`/api/console/signs/${uid}/${a}`, {}); setDone((x) => ({ ...x, [uid]: a })); };
   const people = (d?.people || []) as any[]; const signs = people.filter((p) => p.signs?.length); const better = people.filter((p) => !p.signs?.length && p.improving);
   const said: Record<string, string> = { ask: "Nia's card is on their Home screen", offer: "Earlier slot offered on their Home screen", watch: "Watching", asked: "Nia's card is on their Home screen", offered: "Earlier slot offered", };
@@ -400,7 +406,7 @@ export function EarlySigns() {
 
 /** C8 · Outcomes: stepped care and closing the loop after every episode. */
 export function Outcomes() {
-  const [d, err] = useEvery(() => api("/api/console/outcomes"), 20000); const [msg, setMsg] = useState<Record<string, string>>({});
+  const [d, err] = useEvery(() => api("/api/console/outcomes"), 60000); const [msg, setMsg] = useState<Record<string, string>>({});
   const suggest = async (s: any, kind: string) => { await api(`/api/console/support/${s.uid}`, { kind, to: s.to, text: s.text }); setMsg((m) => ({ ...m, [s.uid]: kind === "keep" ? "Kept as is" : "Suggested to them. They choose in the app." })); };
   const step = async (fid: string, k: string) => { await api(`/api/console/followup/${fid}/${k}`, {}); };
   const TAGS: Record<string, string> = { done: "ok", due: "warn", overdue: "bad", later: "" };
@@ -427,7 +433,7 @@ export function Outcomes() {
 
 /** H4 · Patterns, not people: weekly stress by team, groups of 10+ only, with things HR can change. */
 export function Patterns() {
-  const [d, err] = useEvery(() => api("/api/hr/patterns"), 60000);
+  const [d, err] = useEvery(() => api("/api/hr/patterns"), 300000);
   const w: (number | null)[] = d?.weeks || []; const vals = w.filter((x): x is number => x != null); const mx = Math.max(10, ...vals);
   const pts = w.map((v, i) => (v == null ? null : [30 + (i * 600) / Math.max(1, w.length - 1), 140 - (v / mx) * 120] as [number, number])).filter(Boolean) as [number, number][];
   return <div className="desk"><Banner who="HR" on="Patterns" /><main className="dmain">

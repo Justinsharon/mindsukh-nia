@@ -11,7 +11,9 @@ def client():
     global _client
     if _client is None:
         from google import genai
-        _client = genai.Client(vertexai=True, project=config.PROJECT or None, location=config.LOCATION)
+        from google.genai import types as _t  # a hung request must never hold a worker for minutes
+        _client = genai.Client(vertexai=True, project=config.PROJECT or None, location=config.LOCATION,
+                               http_options=_t.HttpOptions(timeout=45_000))
     return _client
 
 

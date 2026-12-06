@@ -694,7 +694,7 @@ def console_sign_action(uid: str, action: str, req: Request) -> dict:
 @app.get("/api/console/outcomes")
 def console_outcomes(req: Request) -> dict:
     who = bearer(req); need_role(who["uid"], "counsellor")
-    return journey.outcomes()
+    return journey.cached("outcomes", 60, journey.outcomes)
 
 
 @app.post("/api/console/support/{uid}")
@@ -702,6 +702,7 @@ async def console_support(uid: str, req: Request) -> dict:
     who = bearer(req); need_role(who["uid"], "counsellor"); body = await req.json()
     if body.get("kind") not in ("down", "up", "keep"):
         raise HTTPException(400, "Unknown suggestion")
+    journey.bust("outcomes")
     if body["kind"] == "keep":
         store.set(f"users/{uid}", {"support": {"suggestion": {"kind": "keep", "status": "kept", "at": store.now()}}})
     else:
@@ -713,6 +714,7 @@ async def console_support(uid: str, req: Request) -> dict:
 @app.post("/api/console/followup/{fid}/{step}")
 def console_followup_step(fid: str, step: str, req: Request) -> dict:
     who = bearer(req); need_role(who["uid"], "counsellor")
+    journey.bust("outcomes")
     if not journey.mark_step(fid, step, (store.get(f"users/{who['uid']}") or {}).get("name", "Counsellor")):
         raise HTTPException(404, "No such follow-up step")
     return {"ok": True}
@@ -769,14 +771,19 @@ async def my_cbt_update(cid: str, req: Request) -> dict:
 def console_research(req: Request) -> dict:
     """Research tab: how many paired samples we have and how voice and words agree with the questionnaires."""
     who = bearer(req); need_role(who["uid"], "counsellor")
-    return research.metrics()
+    return journey.cached("research", 10 * 60, research.metrics)
 
 
 @app.get("/api/hr/patterns")
 def hr_patterns(req: Request) -> dict:
     """Weekly stress by team. Team-weeks with fewer than MIN_GROUP people are never shown."""
     who = bearer(req); need_role(who["uid"], "hr", "counsellor")
-    return journey.patterns()
+    def load():
+        saved = store.get(f"patterns/{config.COMPANY}") or {}
+        if saved and store.now() - saved.get("at", 0) < 26 * 3600:   # written by the nightly job
+            return saved
+        return journey.patterns()
+    return journey.cached("patterns", 15 * 60, load)
 
 
 # ---------------------------------------------------------------- chat (typed Nia)
