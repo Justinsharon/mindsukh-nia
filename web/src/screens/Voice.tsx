@@ -40,6 +40,7 @@ function Safety({ route, handoff, onMute, remote }: { route: "crisis" | "medical
     </div></Phone>;
   const who = handoff.counsellor?.split(" ")[0] || "Priya";
   const title = counsellorIn && team === "joined" ? `${who} and our crisis support team are with you.`
+    : counsellorIn && team === "requested" ? `${who} is with you. Our crisis support team is joining now.`
     : counsellorIn ? `${who} is with you.`
     : team === "joined" ? "Our crisis support team is with you."
     : team === "requested" ? "Our crisis support team is joining. Nia is staying with you."

@@ -195,7 +195,7 @@ export function Notes() {
 
 /** H2 · Business impact: every assumption visible and editable. Sample inputs, not a promise. */
 export function Impact() {
-  const [v, setV] = useState({ employees: 1000, ctc: 1200000, attrition: 18, replace: 6, affected: 30, absent: 6, presentee: 10, attributable: 20, effect: 25, price: 1200 });
+  const [v, setV] = useState({ employees: 1000, ctc: 1200000, attrition: 18, replace: 6, affected: 30, absent: 6, presentee: 10, attributable: 20, effect: 10, price: 1800 });
   const u = (k: keyof typeof v) => (e: any) => setV({ ...v, [k]: Number(e.target.value) || 0 });
   const day = v.ctc / 240, aff = v.employees * v.affected / 100;
   const absenteeism = aff * v.absent * day, presenteeism = aff * v.ctc * v.presentee / 100;
