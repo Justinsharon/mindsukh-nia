@@ -41,7 +41,7 @@ Counsellor joins → WebRTC audio (signalling via the server) · Tele-MANAS is S
 
 ## Quick path (Cloud Shell, all in the browser)
 
-After creating the project and linking billing (Step 1), the whole build is these commands, in this order:
+No zip needed: Cloud Shell pulls the code straight from GitHub. After creating the project and linking billing (Step 1), open Cloud Shell and run these commands, in this order:
 
 ```bash
 gh auth login                                            # once: GitHub.com → HTTPS → log in with a browser (private repo)
