@@ -113,3 +113,25 @@ def test_booking_needs_a_clear_yes():
         r = tools.book_session("tomorrow evening", words, Ctx())
         assert r["booked"] is False, words
     assert tools.book_session("", "yes please", Ctx())["booked"] is False
+
+
+def test_booking_offers_times_and_books_only_the_one_picked():
+    import datetime
+    from nia import care, store, tools
+
+    class Ctx:
+        user_id = "u-pick"
+        class session:  # noqa: N801
+            id = "s-pick"
+    store.set("users/u-pick", {"focusAreas": ["better_sleep"], "consent": {"language": "mixed"}})
+    o = tools.session_options(Ctx())
+    assert o["counsellor"] and 1 <= len(o["times"]) <= 3 and o["why_them"]
+    opts = care.session_options("u-pick")["slots"]
+    now = care.now_ist().timestamp()
+    assert all(now + 3500 <= s["ts"] <= now + 24 * 3600 + 60 for s in opts)  # always within 24 hours
+    r = tools.book_session("some random time", "yes", Ctx())
+    assert r["booked"] is False and r["times"]
+    r = tools.book_session("the second one", "yes, the second one", Ctx())
+    assert r["booked"] is True
+    assert care.cancel("u-pick", r["booking_id"]) is True
+    assert not care.booked("u-pick")

@@ -212,6 +212,14 @@ async def make_booking(req: Request) -> dict:
     return {"booking": care.book(who["uid"], c["id"], slot["ts"], reschedule=body.get("reschedule", ""))}
 
 
+@app.post("/api/bookings/{bid}/cancel")
+async def booking_cancel(bid: str, req: Request) -> dict:
+    who = bearer(req)
+    if not await asyncio.to_thread(care.cancel, who["uid"], bid):
+        raise HTTPException(404, "Booking not found")
+    return {"cancelled": True}
+
+
 @app.get("/api/bookings/next")
 def next_booking(req: Request) -> dict:
     return {"booking": care.next_session(bearer(req)["uid"])}

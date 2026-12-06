@@ -11,18 +11,22 @@ function Avatar({ i, size = 52 }: { i: string; size?: number }) {
   return <div className="av serif" style={{ width: size, height: size, fontSize: size * 0.38, background: "var(--forest)", color: "var(--peach)", border: "1px solid rgba(255,255,255,.2)", fontStyle: "italic" }}>{i}</div>;
 }
 
-function SessionCard({ b }: { b: any }) {
+function SessionCard({ b, label, onCancel }: { b: any; label?: string; onCancel?: () => void }) {
   return <div className="glass">
+    {label && <div className="eyebrow" style={{ marginBottom: 10 }}>{label}</div>}
     <div className="row"><Avatar i={b.initials || "PM"} /><div className="grow"><div className="serif" style={{ fontSize: 22 }}>{b.counsellor}</div><div className="small muted">{b.title} · {b.years} yrs</div></div></div>
     <div className="row small" style={{ justifyContent: "space-between", padding: "12px 0 8px", borderTop: "1px solid var(--line)", marginTop: 12 }}><span className="muted">When</span><b>{b.when}</b></div>
     <div className="row small" style={{ justifyContent: "space-between", paddingTop: 8, borderTop: "1px solid var(--line)" }}><span className="muted">Mode</span><b>Video · {b.mins || 50} min</b></div>
+    {onCancel && <button className="link small" style={{ marginTop: 10 }} onClick={onCancel}>Cancel this session</button>}
   </div>;
 }
 
 /** 10 · After the call: what Nia actually did in this conversation. */
 export function Summary() {
   const nav = useNavigate(); const sid = qs().get("sid") || ""; const [d, setD] = useState<any>(null); const [feel, setFeel] = useState("");
-  useEffect(() => { if (sid) api(`/api/sessions/${sid}/summary`).then(setD).catch(() => setD({ actions: [], minutes: 0 })); else api("/api/bookings/next").then((r) => setD({ actions: [], booking: r.booking })); }, [sid]);
+  useEffect(() => { if (sid) api(`/api/sessions/${sid}/summary`).then(setD).catch(() => setD({ actions: [], minutes: 0 })); else api("/api/bookings/next").then((r) => setD({ actions: [], upcoming: r.booking })); }, [sid]);
+  const cancel = async (id: string) => { if (!confirm("Cancel this session? You can book again any time.")) return; await api(`/api/bookings/${id}/cancel`, {}).catch(() => {}); setD((x: any) => ({ ...x, booking: x.booking?.id === id ? null : x.booking, upcoming: x.upcoming?.id === id ? null : x.upcoming })); };
+  const shown = d?.booking || d?.upcoming;
   const send = (v: string) => { setFeel(v); if (sid) api(`/api/sessions/${sid}/feel`, { value: v }).catch(() => {}); };
   const acts = d?.actions || [];
   return <Phone bg="sky"><Top title={<span className="pill">After your conversation{d?.minutes ? ` · ${d.minutes} min` : ""}</span>} right={<Link className="icb" to="/home" aria-label="Close"><Ic.x /></Link>} />
@@ -30,11 +34,12 @@ export function Summary() {
       <h1 className="serif" style={{ fontSize: 34, margin: "0 0 4px" }}>{acts.length ? <>Nia took <em>care</em> of it.</> : <>Thanks for <em>talking.</em></>}</h1>
       <div className="glass">{acts.length ? acts.map((a: any, i: number) => <div key={i} className="row" style={{ alignItems: "flex-start", padding: "8px 0" }}><span className="av" style={{ width: 26, height: 26, background: "rgba(143,179,154,.25)", color: "#BFE0C8" }}><Ic.check /></span><div className="grow"><b style={{ fontWeight: 500 }}>{a.title}</b><div className="small muted">{a.sub}</div></div></div>)
         : <p className="muted" style={{ margin: 0 }}>Nia listened. Nothing needed saving this time, and that's fine. Anything you agree next time goes straight into your plan.</p>}</div>
-      {d?.booking && <SessionCard b={d.booking} />}
+      {d?.booking && <SessionCard b={d.booking} label="Booked in this conversation" onCancel={() => cancel(d.booking.id)} />}
+      {!d?.booking && d?.upcoming && <SessionCard b={d.upcoming} label="Already booked earlier" onCancel={() => cancel(d.upcoming.id)} />}
       <div className="glass"><div className="eyebrow">How do you feel now?</div><div className="row" style={{ marginTop: 10 }}>{["Better", "Same", "Worse"].map((x) => <button key={x} className={"chip grow" + (feel === x ? " on" : "")} aria-pressed={feel === x} onClick={() => send(x)}>{x}</button>)}</div>
         {feel === "Worse" && <p className="small" style={{ margin: "10px 0 0" }}>Thank you for saying so. <Link to="/match">Talk to a counsellor sooner</Link> or <Link to="/call">talk to Nia again</Link>.</p>}</div>
     </div>
-    <div className="foot"><div className="row"><button className="btn p grow" onClick={() => nav("/plan")}>See my plan</button>{d?.booking ? <Link className="btn s grow" to={`/match?reschedule=${d.booking.id}`}>Reschedule</Link> : <Link className="btn s grow" to="/match">Book a session</Link>}</div>
+    <div className="foot"><div className="row"><button className="btn p grow" onClick={() => nav("/plan")}>See my plan</button>{shown ? <Link className="btn s grow" to={`/match?reschedule=${shown.id}`}>Reschedule</Link> : <Link className="btn s grow" to="/match">Book a session</Link>}</div>
       <div className="row small muted"><Ic.lock />Only you and your counsellor see this. Your employer sees anonymised totals.</div></div>
   </Phone>;
 }

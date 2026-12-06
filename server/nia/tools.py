@@ -154,12 +154,22 @@ def save_next_step(step: str, tool_context: ToolContext) -> dict:
 _NOT_YES = re.compile(r"\b(later|not now|not yet|maybe|no|nope|don'?t|baad mein|abhi nahi|nahi|mat|skip)\b", re.I)
 
 
+def session_options(tool_context: ToolContext) -> dict:
+    """Before booking: who is the best-matched counsellor for this person, why, and three times within the next
+    24 hours. Tell them the name and the reason in one line, read the times, and ask which suits them."""
+    from . import care
+    o = care.session_options(tool_context.user_id)
+    c = o["counsellor"]
+    return {"counsellor": c["name"], "role": f"{c['title']}, {c['years']} years", "languages": c["languages"],
+            "why_them": o["why"], "times": [x["label"] for x in o["slots"]], "mode": "video, 50 min, covered by the plan"}
+
+
 def book_session(preferred_time: str, person_agreed: str, tool_context: ToolContext) -> dict:
     """Book a session with the person's best-matched MindSukh counsellor. ONLY after the person has clearly said yes
     to a session in this conversation AND said or accepted a time. Confirm the counsellor and time back in one line.
 
     Args:
-      preferred_time: the time THEY said or accepted, e.g. "tomorrow evening", "Saturday morning". Never invent one.
+      preferred_time: one of the times from session_options that THEY picked, e.g. "today 8 PM". Never invent one.
       person_agreed: their exact words agreeing to book, e.g. "yes, tomorrow evening works". "Later", "not now",
         "maybe" or silence are not agreement: don't call this tool, ask them instead.
     """
@@ -170,6 +180,10 @@ def book_session(preferred_time: str, person_agreed: str, tool_context: ToolCont
         return {"booked": False, "reason": "No time from the person yet. Ask them when suits them."}
     from . import care
     b = care.book_from_words(tool_context.user_id, preferred_time, tool_context.session.id)
+    if not b:
+        o = care.session_options(tool_context.user_id)
+        return {"booked": False, "reason": "That isn't one of the offered times. Read the options again and let them choose.",
+                "counsellor": o["counsellor"]["name"], "times": [x["label"] for x in o["slots"]]}
     return {"booked": True, "with": b["counsellor"], "role": b["title"], "when": b["when"], "mode": "video, 50 min",
             "booking_id": b["id"]}
 
@@ -186,4 +200,4 @@ def lookup_guidance(topic: str) -> dict:
 
 
 TOOLS = [record_onboarding_answer, log_checkin, start_handoff, end_call, recommend_content,
-         save_next_step, book_session, lookup_guidance]
+         save_next_step, session_options, book_session, lookup_guidance]

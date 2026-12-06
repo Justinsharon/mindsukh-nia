@@ -96,13 +96,41 @@ def book(uid: str, counsellor_id: str, ts: float, by: str = "you", sid: str = ""
     return {**doc, "id": bid}
 
 
-def book_from_words(uid: str, words: str, sid: str = "") -> dict:
-    """Nia's book_session tool: best-matched counsellor, the slot that fits what the person said ("tomorrow evening")."""
+NEXT_DAY_TIMES = [(9, 0), (11, 0), (13, 0), (16, 0), (18, 30), (20, 0)]
+
+
+def session_options(uid: str) -> dict:
+    """The best-matched counsellor for this person (not a referral), why, and 3 times within the next 24 hours.
+    MindSukh's promise is a first session within 24 hours; the person still chooses the time."""
+    best = next(c for c in matches(uid)["counsellors"] if not c["referral"])
+    n = now_ist(); out = []
+    for day in (0, 1):
+        d = n.date() + datetime.timedelta(days=day)
+        for h, m in NEXT_DAY_TIMES:
+            dt = datetime.datetime(d.year, d.month, d.day, h, m, tzinfo=IST)
+            if n + datetime.timedelta(hours=1) <= dt <= n + datetime.timedelta(hours=24):
+                out.append(dt.timestamp())
+    # spread the 3 choices across the window (soonest, middle, latest) so there's a real choice
+    picks = sorted({out[0], out[len(out) // 2], out[-1]}) if out else []
+    slots = [{"id": f"{best['id']}-24h-{i}", "ts": ts, "short": short(ts), "label": label(ts)} for i, ts in enumerate(picks)]
+    return {"counsellor": best, "why": best["why"], "slots": slots}
+
+
+def book_from_words(uid: str, words: str, sid: str = "") -> dict | None:
+    """Nia's book_session tool: the best-matched counsellor at the offered time the person picked. Returns None if
+    their words don't match one of the offered times, so Nia asks again instead of guessing."""
     w = (words or "").lower()
-    best = matches(uid)["counsellors"][0]
-    slots = best["slots"]
+    opts = session_options(uid)
+    best = opts["counsellor"]
+    slots = opts["slots"]
+
+    # their words must actually name a day, part of day or time; otherwise there is nothing to match, so ask again
+    said = re.search(r"\b(today|tonight|aaj|tomorrow|kal|morning|afternoon|evening|night|shaam|dopahar|monday|tuesday|"
+                     r"wednesday|thursday|friday|saturday|sunday|\d{1,2}(:\d{2})?\s*(am|pm)?)\b", w)
 
     def fits(s):
+        if not said:
+            return False
         d = datetime.datetime.fromtimestamp(s["ts"], IST); today = now_ist().date()
         ok = True
         if "tomorrow" in w or "kal" in w:
@@ -116,10 +144,28 @@ def book_from_words(uid: str, words: str, sid: str = "") -> dict:
             ok &= d.hour < 12
         if "evening" in w or "night" in w or "shaam" in w:
             ok &= d.hour >= 17
+        if "afternoon" in w or "dopahar" in w:
+            ok &= 12 <= d.hour < 17
+        hm = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", w)
+        if hm:  # an exact time they said, e.g. "8 pm", "6:30"
+            h = int(hm.group(1)) % 12 + (12 if (hm.group(3) == "pm" or (not hm.group(3) and int(hm.group(1)) < 8)) else 0)
+            ok &= d.hour == h and (not hm.group(2) or d.minute == int(hm.group(2)))
         return ok
-    pick = next((s for s in slots if fits(s)), slots[0] if slots else None)
-    ts = pick["ts"] if pick else _slot_ts((1, 18, 30))
-    return book(uid, best["id"], ts, by="nia", sid=sid)
+    order = [("first", 0), ("pehla", 0), ("1st", 0), ("second", 1), ("doosra", 1), ("dusra", 1), ("2nd", 1),
+             ("third", 2), ("teesra", 2), ("3rd", 2), ("last", -1), ("aakhri", -1)]
+    by_order = next((slots[i] for k, i in order if re.search(rf"\b{k}\b", w) and slots), None)
+    pick = by_order or next((s for s in slots if fits(s)), None)
+    if not pick:
+        return None
+    return book(uid, best["id"], pick["ts"], by="nia", sid=sid)
+
+
+def cancel(uid: str, bid: str) -> bool:
+    b = store.get(f"bookings/{bid}")
+    if not b or b.get("uid") != uid or b.get("status") != "booked":
+        return False
+    store.set(f"bookings/{bid}", {"status": "cancelled", "cancelledAt": store.now()})
+    return True
 
 
 def topics(uid: str) -> list[str]:
@@ -250,4 +296,6 @@ def summary(uid: str, sid: str) -> dict:
     for a in acts:  # keep the last of each kind
         if a["title"] not in seen:
             uniq.append(a); seen.add(a["title"])
-    return {"minutes": mins, "actions": uniq, "booking": booking or next_session(uid), "feel": s.get("feel")}
+    # "booking" is only one made in THIS conversation; an earlier booking is shown separately as "upcoming"
+    up = None if booking else next_session(uid)
+    return {"minutes": mins, "actions": uniq, "booking": booking, "upcoming": up, "feel": s.get("feel")}
