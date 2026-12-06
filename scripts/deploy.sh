@@ -21,10 +21,14 @@ echo "Health: $(curl -s "${URL}/api/health")"
 if [ -n "${TASKS_TOKEN:-}" ]; then
   for JOB in "nightly|0 2 * * *" "daily|0 10 * * *"; do
     NAME="${JOB%%|*}"; CRON="${JOB#*|}"
-    ARGS=(--location "${REGION}" --schedule "${CRON}" --time-zone "Asia/Kolkata" --uri "${URL}/api/tasks/${NAME}" \
-          --http-method POST --headers "X-Tasks-Token=${TASKS_TOKEN}" --attempt-deadline 300s)
-    gcloud scheduler jobs update http "mindsukh-${NAME}" "${ARGS[@]}" >/dev/null 2>&1 \
-      || gcloud scheduler jobs create http "mindsukh-${NAME}" "${ARGS[@]}" >/dev/null
+    COMMON=(--location "${REGION}" --schedule "${CRON}" --time-zone "Asia/Kolkata" --uri "${URL}/api/tasks/${NAME}" \
+            --http-method POST --attempt-deadline 300s)
+    if gcloud scheduler jobs describe "mindsukh-${NAME}" --location "${REGION}" >/dev/null 2>&1; then
+      gcloud scheduler jobs update http "mindsukh-${NAME}" "${COMMON[@]}" --update-headers "X-Tasks-Token=${TASKS_TOKEN}" >/dev/null \
+        || echo "Scheduler: could not update mindsukh-${NAME} (the existing job keeps running)"
+    else
+      gcloud scheduler jobs create http "mindsukh-${NAME}" "${COMMON[@]}" --headers "X-Tasks-Token=${TASKS_TOKEN}" >/dev/null
+    fi
     echo "Scheduler: mindsukh-${NAME} (${CRON} IST)"
   done
 fi
