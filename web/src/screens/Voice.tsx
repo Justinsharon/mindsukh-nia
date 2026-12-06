@@ -1,0 +1,120 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNia } from "../lib/live";
+import { startCall } from "../lib/rtc";
+import { api } from "../lib/api";
+import { Phone, Orb, Top, Ic, A } from "../ui";
+
+function Lines({ lines }: { lines: { role: string; text: string }[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.scrollTo({ top: 1e6 }); }, [lines]);
+  return <div ref={ref} style={{ display: "flex", flexDirection: "column", gap: 8, overflow: "auto", maxHeight: 260, padding: "0 2px" }} aria-live="polite">
+    {lines.slice(-6).map((l, i) => <div key={i} className={"bub " + l.role}><span className="w">{l.role === "nia" ? "NIA" : "YOU"}</span>{l.text}</div>)}
+  </div>;
+}
+
+function TypeBox({ onSend }: { onSend: (t: string) => void }) {
+  const [t, setT] = useState("");
+  return <form className="row" onSubmit={(e) => { e.preventDefault(); if (t.trim()) { onSend(t.trim()); setT(""); } }}>
+    <input className="field" aria-label="Type to Nia" placeholder="Type instead…" value={t} onChange={(e) => setT(e.target.value)} />
+    <button className="icb" aria-label="Send" style={{ background: "var(--btn)", color: "var(--forest)" }}><Ic.send /></button></form>;
+}
+
+/** Crisis and medical screens: safety mode (KB M00). Help first, no motion, copy as approved. */
+function Safety({ route, handoff, onMute }: { route: "crisis" | "medical"; handoff: { status: string; counsellor?: string; telemanas?: boolean }; onMute: () => void }) {
+  const joined = handoff.status === "joined";
+  if (route === "medical") return <Phone bg="safe">
+    <div className="top"><span className="serif" style={{ fontSize: 20 }}>MindSukh</span><span className="grow" /><span className="pill" style={{ background: "var(--red)", border: "none" }}>Medical help needed</span></div>
+    <div style={{ padding: "0 12px" }}><a className="call112" href="tel:112"><Ic.phone s={28} /><span><b style={{ fontSize: 22, display: "block" }}>Call 112</b>Ambulance and emergency services</span></a></div>
+    <div className="safe-card" style={{ margin: 12, flex: 1 }}>
+      <div className="eb">This needs a doctor, now</div><h1>Please call 112 or get someone to call for you.</h1>
+      <p>Symptoms like these can have medical causes. I can't tell what's causing them from here, so please get checked straight away.</p>
+      <div className="safe-box"><div className="safe-row"><b>1</b><span><b>Tell someone near you</b><br />Ask them to stay with you</span></div><div className="safe-row"><b>2</b><span><b>Or go to the nearest emergency department</b><br />Don't drive yourself</span></div></div>
+      <div className="safe-box" style={{ padding: 12 }}><b>I'm staying on the line.</b> No breathing exercises right now. Getting medical help comes first.</div>
+      <div style={{ marginTop: "auto", textAlign: "center", fontSize: 13 }}>If you've taken something, call 112 and tell them what it was.</div>
+    </div></Phone>;
+  return <Phone bg="safe">
+    <div className="top"><span className="serif" style={{ fontSize: 20 }}>MindSukh</span><span className="grow" /><span className="pill" style={{ border: "1.5px solid var(--cream)" }}>Crisis support</span></div>
+    <div style={{ padding: "0 12px" }}><a className="call112" href="tel:112"><Ic.alert s={26} /><span><b style={{ fontSize: 18, display: "block" }}>In danger right now? Call 112</b>Don't wait for the call to connect</span></a></div>
+    <div className="safe-card" style={{ margin: 12, flex: 1 }}>
+      <div className="eb">You're not alone right now</div>
+      <h1>{joined ? `${handoff.counsellor || "Priya"} is with you. ${handoff.telemanas ? "Tele-MANAS has joined." : "The crisis team is joining now."}` : "A counsellor is being asked to join. Nia is staying with you."}</h1>
+      <p>{joined ? `Keep talking to ${handoff.counsellor?.split(" ")[0] || "Priya"}. Nothing you've said needs repeating.` : handoff.status === "timeout" ? "No counsellor has joined yet. You can call Tele-MANAS on 14416, free, any time, or 112 in an emergency." : "Keep talking to Nia while they connect."}</p>
+      <div className="safe-box">
+        <div className="safe-row"><div className="av" style={{ background: "#F4C4A1" }}>PM</div><div className="grow"><b>{handoff.counsellor || "MindSukh counsellor"}</b><div className="small">{joined ? "MindSukh counsellor · with you" : "Being asked to join"}</div></div>{joined && <b style={{ color: "var(--pine)", fontSize: 13 }}>Joined</b>}</div>
+        <div className="safe-row"><div className="av" style={{ background: "var(--pine)", color: "var(--cream)" }}>TM</div><div className="grow"><b>Tele-MANAS crisis line</b><div className="small">{handoff.telemanas ? "Joined (demo: simulated)" : joined ? "Your counsellor can bring them in" : "14416 · free, 24×7"}</div></div></div>
+        <div className="safe-row"><div className="av" style={{ background: "#DCE6DE" }}>N</div><div className="grow"><b>Nia</b><div className="small">{joined ? "Quiet, passing notes" : "Staying with you"}</div></div></div>
+      </div>
+      <div className="small" style={{ color: "#3B463F" }}>We'll only show someone as joined once they're actually on the call. Nothing about this reaches your employer.</div>
+      <div className="row" style={{ marginTop: "auto" }}><a className="btn pine grow" href="tel:14416">Call Tele-MANAS 14416</a><button className="icb" aria-label="Mute" onClick={onMute} style={{ border: "2px solid var(--pine)", color: "var(--pine)", background: "transparent" }}><Ic.mic /></button></div>
+    </div></Phone>;
+}
+
+export function Call() {
+  const [sp] = useSearchParams(); const nav = useNavigate();
+  const mode = (sp.get("mode") as "call" | "checkin") || "call";
+  const n = useNia(mode);
+  const [remote, setRemote] = useState(false);
+  const audio = useRef<HTMLAudioElement>(null);
+  useEffect(() => { n.start(); }, []); // eslint-disable-line
+  useEffect(() => {
+    if (n.handoff.status !== "joined" || !n.handoff.alertId) return;
+    let stop: (() => void) | undefined;
+    startCall(n.handoff.alertId, "employee", (s) => { if (audio.current) { audio.current.srcObject = s; audio.current.play().catch(() => {}); } setRemote(true); }).then((f) => (stop = f)).catch(() => {});
+    return () => stop?.();
+  }, [n.handoff.status, n.handoff.alertId]);
+  useEffect(() => { if (n.status === "ended") nav(mode === "checkin" ? "/tonight" : "/summary"); }, [n.status]); // eslint-disable-line
+
+  if (n.route === "crisis" || n.route === "medical") return <><Safety route={n.route} handoff={n.handoff} onMute={() => n.setMuted(!n.muted)} /><audio ref={audio} autoPlay /></>;
+  const joined = n.handoff.status === "joined";
+  const state = n.status === "speaking" ? "speaking" : n.status === "listening" ? "listening" : "idle";
+  return <Phone bg="sky">
+    <Top back="/home" title={<span className="pill">{joined ? "With a counsellor" : n.status === "connecting" ? "Connecting…" : "Live"}</span>} right={<button className="icb" aria-label="End call" onClick={n.stop}><Ic.x /></button>} />
+    <div className="center"><div className="eyebrow">{joined ? "You're with a person now" : n.handoff.status === "requested" ? "Bringing in a person" : "In conversation with Nia"}</div>
+      <h1 className="q" style={{ marginTop: 4 }}>{joined ? <>{n.handoff.counsellor} is <em>here</em> with you.</> : n.handoff.status === "requested" ? <>A counsellor is <em>joining</em> us.</> : <>I’m <em>listening.</em></>}</h1></div>
+    <div className="mid" style={{ justifyContent: "flex-start" }}>
+      <div style={{ display: "grid", placeItems: "center" }}>{joined ? <div className="av" style={{ width: 120, height: 120, fontSize: 40, background: "var(--btn)", color: "var(--pine)", fontFamily: "var(--serif)" }}>{(n.handoff.counsellor || "PM").split(" ").map((x) => x[0]).join("")}</div> : <Orb size={140} state={state} />}</div>
+      {joined && <div className="glass small center">{remote ? "Connected by voice." : "Connecting audio…"} Nia has stepped back and passed her notes on.</div>}
+      {n.status === "mic_blocked" && <div className="err">Microphone blocked. Allow it in your browser, or type below.</div>}
+      {n.error && <div className="err">{n.error}</div>}
+      <Lines lines={n.lines} />
+    </div>
+    <div className="foot">
+      {!joined && <TypeBox onSend={n.say} />}
+      <div className="row"><button className="icb" aria-label={n.muted ? "Unmute" : "Mute"} onClick={() => n.setMuted(!n.muted)} style={n.muted ? { background: "var(--btn)", color: "var(--forest)" } : undefined}><Ic.mic /></button>
+        <button className="btn p grow" disabled={n.handoff.status !== "none"} onClick={() => n.say("Can I talk to a person, please?")}><Ic.phone />Talk to a person</button></div>
+      <div className="center small muted">In crisis? Tele-MANAS 14416 · Emergency 112</div>
+    </div>
+    <audio ref={audio} autoPlay />
+  </Phone>;
+}
+
+export function Onboarding() {
+  const nav = useNavigate(); const n = useNia("onboarding");
+  const answered = Math.max(0, ...n.tools.filter((t) => t.name === "record_onboarding_answer" && t.result).map((t) => t.result.day0_answered || 0));
+  useEffect(() => { if (n.status === "ended") nav("/ready"); }, [n.status]); // eslint-disable-line
+  const state = n.status === "speaking" ? "speaking" : n.status === "listening" ? "listening" : "idle";
+  return <Phone bg="full">
+    <Top back="/consent" title={<span className="pill">Getting to know you · about 4 min</span>} />
+    <div className="row" style={{ justifyContent: "center", gap: 6 }} role="img" aria-label={`Question ${Math.min(answered + 1, 5)} of 5`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} style={{ width: 30, height: 5, borderRadius: 5, background: i < answered ? "var(--peach)" : "rgba(251,246,240,.3)" }} />)}</div>
+    <div className="mid" style={{ justifyContent: "flex-start" }}>
+      {n.status === "idle" ? <div className="glass center"><Orb size={130} /><h1 className="q" style={{ marginTop: 10 }}>Five short questions, <em>by voice</em></h1><p className="muted">Skip anything. None of it is shared with your employer.</p></div>
+        : <><div style={{ display: "grid", placeItems: "center" }}><Orb size={130} state={state} /></div>{n.status === "mic_blocked" && <div className="err">Microphone blocked. Type your answers below.</div>}<Lines lines={n.lines} /></>}
+      <div className="glass row small"><img src={A(answered >= 3 ? "torus3.webp" : "torus2.webp")} alt="" style={{ width: 52 }} /><span><b>Your profile is {answered * 20}% complete</b><br /><span className="muted">The rest comes one question a day in your check-ins.</span></span></div>
+    </div>
+    <div className="foot">{n.status === "idle" ? <button className="btn p" onClick={n.start}><Ic.mic />Start with Nia</button> : <><TypeBox onSend={n.say} /><button className="link" onClick={() => { n.stop(); nav("/ready"); }}>Finish later</button></>}</div>
+  </Phone>;
+}
+
+export function Ready() {
+  const nav = useNavigate(); const [d, setD] = useState<any>(null);
+  useEffect(() => { api("/api/recommend").then(setD); }, []);
+  return <Phone bg="full">
+    <Top title={<span className="pill">Step 3 of 3</span>} />
+    <div className="scroll"><div className="eyebrow">Your starting plan</div><h1 className="serif" style={{ fontSize: 32, margin: 0 }}>Here's where <em>we'll begin</em></h1>
+      <div className="glass"><div className="eyebrow">Your focus areas</div><div className="row wrap" style={{ marginTop: 8 }}>{(d?.focusAreas?.length ? d.focusAreas : ["We'll learn as we go"]).map((a: string) => <span key={a} className="pill" style={{ background: "rgba(244,196,161,.2)" }}>{a}</span>)}</div><p className="small muted">From what you told Nia. Not a diagnosis. Change them any time.</p></div>
+      <div className="glass"><div className="eyebrow">This week</div>{d?.items?.map((i: any) => <p key={i.id} style={{ margin: "10px 0 0" }}><b>{i.title}</b> · {i.mins} min<br /><span className="small muted">{i.why}</span></p>)}</div>
+      <div className="glass small"><b>Tomorrow:</b> <span className="muted">a 2-minute check-in with one more question.</span></div></div>
+    <div className="foot"><button className="btn p" onClick={() => nav("/home")}>Go to my home</button></div>
+  </Phone>;
+}

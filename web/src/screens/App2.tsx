@@ -1,0 +1,179 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, config, logout, me, type Me } from "../lib/api";
+import { Phone, Orb, Top, Dock, Ic, A, MOODS, COVERS } from "../ui";
+import { SCRIPTS, SCRIPTS_HI } from "../content";
+import { EXTERNAL, ext } from "../library";
+
+export function Home() {
+  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null);
+  useEffect(() => { me().then(setU); api("/api/recommend").then(setRec).catch(() => {}); api("/api/nudges").then((r) => setNudge(r.nudge)).catch(() => {}); }, []);
+  const hour = new Date().getHours(); const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const top = rec?.items?.[0];
+  return <Phone bg="sky">
+    <Top title="" right={<Link to="/me" className="icb" aria-label="Your profile" style={{ fontFamily: "var(--serif)", fontSize: 18 }}>{u?.name?.[0] || "·"}</Link>} />
+    <div style={{ padding: "0 22px 10px" }}><div className="eyebrow">{greet}{u ? `, ${u.name}` : ""}</div><h1 className="serif" style={{ fontSize: 32, lineHeight: 1.08, margin: "6px 0 0" }}>How are you <em>really</em> feeling?</h1></div>
+    <div className="scroll">
+      {nudge && <div className="glass row" role="status"><div className="grow small">{nudge.text}</div><button className="pill" onClick={() => { setNudge(null); api("/api/nudges/dismiss", {}).catch(() => {}); }}>Not now</button></div>}
+      <div className="glass row"><Link to="/call" aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
+        <div className="grow"><div className="serif" style={{ fontSize: 20 }}>Talk it through with <em>Nia</em></div><div className="small muted">Hindi &amp; English · private</div>
+          <div className="row" style={{ marginTop: 8 }}><Link className="btn p grow" style={{ minHeight: 48 }} to="/call"><Ic.mic />Talk</Link><Link className="btn s grow" style={{ minHeight: 48 }} to="/chat"><Ic.chat />Chat</Link></div></div></div>
+      <Link className="glass row" to="/checkin" style={{ textDecoration: "none" }}><img src={A("pb_okay.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>Today's 2-minute check-in</b><div className="small muted">Mood, stress, sleep, your goal and one question</div></div></Link>
+      {top && <Link className="glass row" to={`/play/${top.id}`} style={{ textDecoration: "none" }}><img src={A(COVERS[top.cover])} alt="" style={{ width: 52, height: 52, borderRadius: 14 }} /><div className="grow"><div className="eyebrow">One thing for tonight</div><b>{top.title}</b> <span className="muted">· {top.mins} min</span><div className="small muted">{top.why}</div></div></Link>}
+      <Link className="glass row" to="/week" style={{ textDecoration: "none" }}><div className="grow"><b>Your week</b><div className="small muted">See how this week has felt</div></div><Ic.send /></Link>
+    </div>
+    <Dock on="home" />
+  </Phone>;
+}
+
+export function Chat() {
+  const [lines, setLines] = useState<{ role: string; text: string }[]>([{ role: "nia", text: "Hi. How's today been?" }]);
+  const [t, setT] = useState(""); const [sid, setSid] = useState<string>(); const [busy, setBusy] = useState(false); const [route, setRoute] = useState("support");
+  const ref = useRef<HTMLDivElement>(null); useEffect(() => { ref.current?.scrollTo({ top: 1e6 }); }, [lines]);
+  const send = async (text: string) => { setLines((l) => [...l, { role: "user", text }]); setBusy(true);
+    try { const r = await api("/api/chat", { text, session_id: sid }); setSid(r.session_id); setRoute(r.route); setLines((l) => [...l, { role: "nia", text: r.reply }]); } catch (e: any) { setLines((l) => [...l, { role: "nia", text: "Sorry, I couldn't reply just now. " + e.message }]); } setBusy(false); };
+  return <Phone bg="sky">
+    <Top back="/home" title={<span className="pill"><img src={A("orb_idle.webp")} alt="" style={{ width: 22 }} />Nia</span>} right={<Link className="icb" to="/call" aria-label="Switch to voice"><Ic.mic /></Link>} />
+    {(route === "crisis" || route === "medical") && <div style={{ padding: "0 14px" }}><a className="call112" href="tel:112"><Ic.alert s={24} /><span><b style={{ display: "block" }}>{route === "medical" ? "Call 112 now" : "In danger right now? Call 112"}</b>Tele-MANAS 14416 · a counsellor is being asked to join</span></a></div>}
+    <div ref={ref} className="scroll" aria-live="polite">{lines.map((l, i) => <div key={i} className={"bub " + l.role}><span className="w">{l.role === "nia" ? "NIA" : "YOU"}</span>{l.text}</div>)}{busy && <div className="bub nia">…</div>}</div>
+    <form className="foot" onSubmit={(e) => { e.preventDefault(); if (t.trim() && !busy) { send(t.trim()); setT(""); } }}>
+      <div className="row"><input className="field" aria-label="Message Nia" placeholder="Message Nia…" value={t} onChange={(e) => setT(e.target.value)} /><button className="icb" aria-label="Send" style={{ background: "var(--btn)", color: "var(--forest)" }}><Ic.send /></button></div>
+      <div className="center small muted">In crisis? Tele-MANAS 14416 · Emergency 112</div></form>
+  </Phone>;
+}
+
+const SLEEP = [["under5", "Under 5"], ["5-6", "5–6"], ["6-7", "6–7"], ["7-8", "7–8"], ["8plus", "8+"]];
+export function Checkin() {
+  const nav = useNavigate(); const [step, setStep] = useState(0); const [d, setD] = useState<any>({ stress: 5 }); const [week, setWeek] = useState<any[]>([]);
+  const set = (k: string, v: any, next = true) => { setD((x: any) => ({ ...x, [k]: v })); if (next) setStep((s) => s + 1); };
+  useEffect(() => { if (step === 6) api("/api/checkin", d).then(() => api("/api/checkins")).then((r) => setWeek(r.days)).catch(() => {}); }, [step]); // eslint-disable-line
+  const dots = <div className="dots" role="img" aria-label={`Step ${Math.min(step, 5)} of 5`}>{[1, 2, 3, 4, 5].map((i) => <i key={i} className={i < step ? "on" : i === step ? "cur" : ""} />)}</div>;
+  const top = <div className="top"><button className="icb" aria-label="Back" onClick={() => (step ? setStep(step - 1) : nav("/home"))}><Ic.back /></button>{dots}<Link className="icb" to="/call?mode=checkin" aria-label="Talk instead"><Ic.mic /></Link></div>;
+  const thumb = d.stress <= 3 ? "pb_calm.webp" : d.stress <= 6 ? "pb_mid.webp" : "pb_stress.webp";
+  const body = [
+    <div key={0} className="mid center"><Orb size={170} state="speaking" /><div className="glass"><h1 className="q">Hi, <em>30 seconds</em> for today?</h1><p className="muted">Mood, stress, sleep, your goal and one question. Skip anything.</p></div></div>,
+    <div key={1} className="mid"><div className="glass"><h1 className="q center">How's today <em>been?</em></h1><p className="muted center">Mood today · tap one</p><div className="moods">{MOODS.map((m) => <button key={m.id} className="mood" onClick={() => set("mood", m.id)}><img src={A(m.img)} alt="" />{m.label}</button>)}</div></div></div>,
+    <div key={2} className="mid"><div className="glass"><h1 className="q center">How stressed do you feel <em>right now?</em></h1><div className="center" style={{ margin: "14px 0 8px" }}><div className="eyebrow">Stress right now</div><div className="serif" style={{ fontSize: 72 }}>{d.stress}</div></div>
+      <div className="sld"><img src={A(thumb)} alt="" style={{ left: `calc(38px + (100% - 76px) * ${(d.stress - 1) / 9})` }} /><input type="range" min={1} max={10} value={d.stress} onChange={(e) => set("stress", Number(e.target.value), false)} aria-label="Stress right now, from 1 calm to 10 very stressed" /></div>
+      <div className="row" style={{ justifyContent: "space-between", marginTop: 10, fontWeight: 600 }}><span>Calm</span><span>Very stressed</span></div></div></div>,
+    <div key={3} className="mid"><div className="glass"><h1 className="q center">How did you <em>sleep?</em></h1><p className="muted center">Sleep last night · hours</p><div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 6, marginTop: 18 }}>{SLEEP.map(([k, l]) => <button key={k} className="chip" style={{ fontSize: 13, padding: 0 }} onClick={() => set("sleep", k)}>{l}</button>)}</div></div></div>,
+    <div key={4} className="mid"><div className="glass center"><div className="eyebrow">Your goal</div><h1 className="q" style={{ marginTop: 8 }}>Did you manage your goal <em>yesterday?</em></h1><div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 18 }}><button className="chip" onClick={() => set("goalDone", "yes")}>Did it ✓</button><button className="chip" onClick={() => set("goalDone", "no")}>Not today</button></div><p className="muted">Not today is fine. No streaks to lose.</p></div></div>,
+    <div key={5} className="mid"><div className="glass"><div className="eyebrow center">Question of the day</div><h1 className="q center" style={{ marginTop: 8 }}>Do you get to <em>step away</em> during the workday?</h1><div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 18 }}>{["Most days", "Sometimes", "Rarely"].map((a) => <button key={a} className="chip" onClick={() => setD((x: any) => { const y = { ...x, questionId: "OB-10", answer: a }; setStep(6); return y; })}>{a}</button>)}</div><div className="center"><button className="link" onClick={() => setStep(6)}>Skip</button></div></div></div>,
+    <div key={6} className="mid"><div className="glass center"><Orb size={110} state="speaking" /><h1 className="q">Thank you. <em>That's today done.</em></h1>
+      <div className="wk7" style={{ marginTop: 16 }}>{week.map((w) => { const m = MOODS.find((x) => x.id === w.mood); const isToday = w.day === new Date().toISOString().slice(0, 10);
+        return <div key={w.day} className={isToday ? "today" : ""}><img src={A(m ? m.img : "pb_ghost.webp")} alt={`${new Date(w.day).toLocaleDateString("en-IN", { weekday: "long" })}: ${m ? m.label : "no check-in"}`} style={m ? undefined : { opacity: 0.6 }} />{new Date(w.day).toLocaleDateString("en-IN", { weekday: "narrow" })}</div>; })}</div>
+      <div className="small" style={{ marginTop: 14, padding: 12, borderRadius: 18, background: "rgba(244,196,161,.14)" }}>Small, steady check-ins help Nia suggest what actually helps you.</div></div></div>,
+  ];
+  return <Phone bg="sky">{top}{body[step]}<div className="foot">
+    {step === 0 && <button className="btn p" onClick={() => setStep(1)}>Start</button>}
+    {step === 2 && <button className="btn p" onClick={() => setStep(3)}>Next</button>}
+    {step === 6 && <><button className="btn p" onClick={() => nav("/tonight")}>One thing for tonight →</button><Link className="link center" to="/week">See your week</Link></>}
+  </div></Phone>;
+}
+
+export function Tonight() {
+  const nav = useNavigate(); const [r, setR] = useState<any>(null); const [i, setI] = useState(0);
+  useEffect(() => { api("/api/recommend").then(setR); }, []);
+  const item = r?.items?.[i];
+  return <Phone bg="sky"><Top back="/home" title={<span className="pill">One thing for tonight</span>} />
+    <div className="mid">{item && <div className="glass"><img src={A(COVERS[item.cover])} alt="" style={{ width: "100%", height: 200, objectFit: "cover", borderRadius: 18 }} />
+      <h1 className="q" style={{ marginTop: 14, fontSize: 27 }}>{item.title}</h1><div className="small muted" style={{ marginTop: 6 }}>{item.mins} min audio · Hindi or English</div>
+      <p style={{ lineHeight: 1.5 }}><b>Why this:</b> {item.why}</p></div>}</div>
+    <div className="foot"><button className="btn p" disabled={!item} onClick={() => nav(`/play/${item.id}`)}><Ic.play />Play</button><button className="link" onClick={() => setI((x) => (x + 1) % (r?.items?.length || 1))}>Something else</button></div></Phone>;
+}
+
+const OWN_COVER: Record<string, string> = { "AU-01": "worry", "AU-02": "worry", "AU-03": "worry", "AU-04": "sleep", "AU-05": "focus", "AU-06": "sleep", "AU-07": "walk", "AU-08": "focus" };
+const calmMotion = () => typeof matchMedia === "function" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export function Player() {
+  const { id = "AU-07" } = useParams(); const [playing, setPlaying] = useState(false); const [fb, setFb] = useState("");
+  const audio = useRef<HTMLAudioElement>(null); const video = useRef<HTMLVideoElement>(null);
+  const x = ext(id); const [xerr, setXerr] = useState(false);
+  const [lang, setLang] = useState<"en" | "hi">("en"); const [hasVideo, setHasVideo] = useState(calmMotion());
+  const cover = x ? x.cover : OWN_COVER[id] || "walk";
+  useEffect(() => { if (!x) me().then((u: any) => u?.consent?.language === "hi" && setLang("hi")).catch(() => {}); }, [id]); // eslint-disable-line
+  useEffect(() => { const v = video.current; if (!v || !hasVideo) return; playing ? v.play().catch(() => setHasVideo(false)) : v.pause(); }, [playing, hasVideo]);
+  useEffect(() => () => { speechSynthesis.cancel(); }, []);
+  const stop = () => { audio.current?.pause(); speechSynthesis.cancel(); setPlaying(false); };
+  const toggle = async () => {
+    if (playing) { stop(); return; }
+    setPlaying(true);
+    if (x) { try { if (audio.current!.src !== x.src) audio.current!.src = x.src; await audio.current!.play(); } catch { setPlaying(false); setXerr(true); } return; }
+    const file = `/audio/${id}${lang === "hi" ? "-hi" : ""}.wav`;
+    try { if (!audio.current!.src.endsWith(file)) audio.current!.src = file; await audio.current!.play(); }
+    catch {
+      const u = new SpeechSynthesisUtterance((lang === "hi" ? SCRIPTS_HI[id] : SCRIPTS[id]) || ""); u.rate = 0.85; u.lang = lang === "hi" ? "hi-IN" : "en-IN";
+      u.onend = () => setPlaying(false); speechSynthesis.speak(u);
+    }
+  };
+  const pick = (l: "en" | "hi") => { if (l !== lang) { stop(); if (audio.current) audio.current.removeAttribute("src"); setLang(l); } };
+  const send = async (v: string) => { setFb(v); await api("/api/feedback", { item: id, value: v }).catch(() => {}); };
+  const frame = { width: 240, height: 300, borderRadius: 32, margin: "0 auto", objectFit: "cover" as const, boxShadow: "0 30px 60px -24px rgba(0,0,0,.6)", display: "block" };
+  return <Phone bg="ridge"><Top back={true} />
+    <div className="mid center">
+      {hasVideo
+        ? <video ref={video} src={`/video/${cover}.mp4`} poster={A(COVERS[cover])} muted loop playsInline preload="metadata" aria-hidden="true" style={frame} onError={() => setHasVideo(false)} />
+        : <img src={A(COVERS[cover])} alt="" style={frame} />}
+      {x ? <div className="glass" style={{ textAlign: "left" }}><div className="serif" style={{ fontSize: 22 }}>{x.title}</div><div className="small muted">{x.mins} min · {x.lang === "hi" ? "हिंदी" : "English"}</div>
+          <p className="small" style={{ margin: "8px 0 0" }}>Guided by {x.credit}. <a href={x.licenseUrl} target="_blank" rel="noreferrer">{x.license}</a> · <a href={x.sourceUrl} target="_blank" rel="noreferrer">Source</a>. Shared free for non-commercial use; streamed unedited from the original.</p>
+          {xerr && <p className="small" role="alert" style={{ color: "#9A3B2F" }}>Couldn't stream this one right now. <a href={x.sourceUrl} target="_blank" rel="noreferrer">Open it at the source</a>.</p>}</div>
+        : <>
+          <div className="row" role="group" aria-label="Language">{([["en", "English"], ["hi", "हिंदी"]] as const).map(([k, l]) => <button key={k} className={"chip grow" + (lang === k ? " on" : "")} aria-pressed={lang === k} onClick={() => pick(k)}>{l}</button>)}</div>
+          <p className="glass serif" lang={lang} style={{ fontStyle: "italic", fontSize: 16, lineHeight: 1.45 }}>"{((lang === "hi" ? SCRIPTS_HI[id] : SCRIPTS[id]) || "").slice(0, 120)}…"</p></>}
+      <button className="btn p" style={{ width: 120, margin: "0 auto" }} onClick={toggle}>{playing ? "Pause" : <><Ic.play />Play</>}</button></div>
+    <div className="foot"><div className="glass"><b>After: did that help?</b><div className="row" style={{ marginTop: 8 }}>{[["helped", "Helped"], ["little", "A little"], ["not_for_me", "Not for me"]].map(([k, l]) => <button key={k} className={"chip grow" + (fb === k ? " on" : "")} onClick={() => send(k)}>{l}</button>)}</div><p className="small muted">"Not for me" hides it for 14 days. Nia won't suggest it either.</p></div></div>
+    <audio ref={audio} preload="none" onEnded={() => setPlaying(false)} onError={() => { if (x) { setPlaying(false); setXerr(true); } }} /></Phone>;
+}
+
+export function Library() {
+  const [r, setR] = useState<any>(null); const [demoLib, setDemoLib] = useState(false); const [lang, setLang] = useState<"en" | "hi">("en");
+  useEffect(() => { api("/api/recommend").then(setR); config().then((c: any) => setDemoLib(!!c.demoLibrary)); }, []);
+  const all = [["AU-07", "Mindful 5-minute walk", "walk", 5], ["AU-06", "Wind-down for sleep", "sleep", 5], ["AU-01", "30-second grounding", "worry", 1], ["AU-08", "Desk reset", "focus", 3], ["AU-02", "Gentle breathing", "worry", 1], ["AU-03", "Making room", "worry", 3], ["AU-04", "Self-kindness", "sleep", 3], ["AU-05", "Unhooking a sticky thought", "focus", 4]] as const;
+  return <Phone bg="ridge"><Top title={<span className="pill">Library</span>} />
+    <div className="scroll"><h1 className="serif" style={{ fontSize: 30, margin: 0 }}>Short things that <em>help</em></h1><p className="small muted" style={{ margin: 0 }}>8 audio guides · reviewed by our psychiatrist advisor</p>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>{all.map(([id, t, c, m]) => <Link key={id} to={`/play/${id}`} className="glass" style={{ padding: 8, textDecoration: "none" }}><img src={A(COVERS[c])} alt="" style={{ width: "100%", height: 110, objectFit: "cover", borderRadius: 16 }} /><b style={{ display: "block", marginTop: 6, fontSize: 14 }}>{t}</b><span className="small muted">{m} min{r?.items?.some((i: any) => i.id === id) ? " · for you" : ""}</span></Link>)}</div>
+      {demoLib && <><h2 className="serif" style={{ fontSize: 22, margin: "18px 0 0" }}>Guided meditations</h2>
+        <p className="small muted" style={{ margin: 0 }}>From UCLA Mindful and the Free Mindfulness Project, shared free for non-commercial use. Credits on each one.</p>
+        <div className="row">{([["en", "English"], ["hi", "हिंदी"]] as const).map(([k, l]) => <button key={k} className={"chip grow" + (lang === k ? " on" : "")} onClick={() => setLang(k)}>{l}</button>)}</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>{EXTERNAL.filter((e) => e.lang === lang).map((e) => <Link key={e.id} to={`/play/${e.id}`} className="glass" style={{ padding: 8, textDecoration: "none" }}><img src={A(COVERS[e.cover])} alt="" style={{ width: "100%", height: 90, objectFit: "cover", borderRadius: 16 }} /><b style={{ display: "block", marginTop: 6, fontSize: 14 }}>{e.title}</b><span className="small muted">{e.mins} min · {e.credit.split(" · ")[0].split(",")[0]}{r?.items?.some((i: any) => i.id === e.id) ? " · for you" : ""}</span></Link>)}</div></>}
+    </div>
+    <Dock on="library" /></Phone>;
+}
+
+export function Plan() {
+  const [r, setR] = useState<any>(null); useEffect(() => { api("/api/recommend").then(setR); }, []);
+  const src: Record<string, string> = { counsellor: "COUNSELLOR", nia: "NIA", you: "YOU" };
+  return <Phone bg="ridge"><Top title={<span className="pill">Your care plan{r?.plan?.version ? ` · v${r.plan.version}` : ""}</span>} />
+    <div className="scroll">
+      {r?.plan?.goals?.find((g: any) => g.source === "counsellor") && <div className="glass" style={{ background: "var(--forest)" }}><b>New from {r.plan.goals.find((g: any) => g.source === "counsellor").by}:</b> {r.plan.goals.find((g: any) => g.source === "counsellor").title}<div className="small muted">{r.plan.goals.find((g: any) => g.source === "counsellor").why}</div></div>}
+      <div className="glass"><div className="eyebrow">Focus areas</div><div className="row wrap" style={{ marginTop: 8 }}>{(r?.focusAreas || []).map((a: string) => <span key={a} className="pill">{a}</span>)}{!r?.focusAreas?.length && <span className="muted small">Talk to Nia to set these.</span>}</div></div>
+      <div className="glass"><div className="eyebrow">Goals</div>{(r?.plan?.goals || []).map((g: any, i: number) => <div key={i} className="row" style={{ padding: "10px 0", borderTop: i ? "1px solid var(--line)" : undefined }}><div className="grow"><b>{g.title}</b><div className="small muted">{g.why}</div></div><span className="tag" style={{ background: "rgba(244,196,161,.2)", color: "var(--peach)" }}>{src[g.source] || "PLAN"}</span></div>)}{!r?.plan?.goals?.length && <p className="small muted">No goals yet.</p>}</div>
+      <div className="glass"><div className="eyebrow">Suggested for you</div>{r?.items?.map((i: any) => <Link key={i.id} to={`/play/${i.id}`} className="row" style={{ padding: "8px 0", textDecoration: "none" }}><img src={A(COVERS[i.cover])} alt="" style={{ width: 44, height: 44, borderRadius: 12 }} /><div className="grow"><b>{i.title}</b><div className="small muted">{i.why}</div></div></Link>)}</div>
+    </div><Dock on="plan" /></Phone>;
+}
+
+export function Week() {
+  const [days, setDays] = useState<any[]>([]); useEffect(() => { api("/api/checkins").then((r) => setDays(r.days)); }, []);
+  const n = days.filter((d) => d.mood).length;
+  return <Phone bg="sky"><Top back="/home" title={<span className="pill">Your week</span>} />
+    <div className="scroll"><h1 className="q center">{n ? <>You checked in <em>{n} of 7</em> days</> : <>Your week <em>starts here</em></>}</h1>
+      <div className="glass"><div className="wk7">{days.map((w) => { const m = MOODS.find((x) => x.id === w.mood); return <div key={w.day}><img src={A(m ? m.img : "pb_ghost.webp")} alt={`${new Date(w.day).toLocaleDateString("en-IN", { weekday: "long" })}: ${m ? m.label : "no check-in"}`} style={m ? undefined : { opacity: 0.6 }} />{new Date(w.day).toLocaleDateString("en-IN", { weekday: "narrow" })}</div>; })}</div><p className="small muted center">Colour = mood you picked</p></div>
+      <div className="glass"><div className="eyebrow">Stress you tapped · sleep</div>{days.map((w) => <div key={w.day} className="row small" style={{ padding: "6px 0" }}><span style={{ width: 34 }}>{new Date(w.day).toLocaleDateString("en-IN", { weekday: "short" })}</span><div className="grow" style={{ height: 8, borderRadius: 8, background: "rgba(251,246,240,.15)" }}><div style={{ width: `${(w.stress || 0) * 10}%`, height: "100%", borderRadius: 8, background: "var(--peach)" }} /></div><span style={{ width: 70, textAlign: "right" }}>{w.stress ? `stress ${w.stress}` : "—"}</span><span style={{ width: 48, textAlign: "right" }}>{w.sleep || ""}</span></div>)}</div>
+    </div><Dock on="plan" /></Phone>;
+}
+
+export function Summary() {
+  const nav = useNavigate();
+  return <Phone bg="sky"><Top title={<span className="pill">After your conversation</span>} right={<Link className="icb" to="/home" aria-label="Close"><Ic.x /></Link>} />
+    <div className="mid"><div className="glass center"><Orb size={100} state="speaking" /><h1 className="q">Thanks for <em>talking.</em></h1><p className="muted">Anything you agreed with Nia is saved to your plan.</p></div>
+      <div className="glass"><div className="eyebrow">How do you feel now?</div><div className="row" style={{ marginTop: 8 }}>{["Better", "Same", "Worse"].map((x) => <button key={x} className="chip grow" onClick={() => nav("/plan")}>{x}</button>)}</div></div></div>
+    <div className="foot"><Link className="btn p" to="/plan">See my plan</Link><div className="row small muted"><Ic.lock />Only you and your counsellor see this. Your employer sees anonymised totals.</div></div></Phone>;
+}
+
+export function Profile() {
+  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); useEffect(() => { me().then(setU); }, []);
+  return <Phone bg="ridge"><Top title={<span className="pill">Profile</span>} />
+    <div className="scroll"><div className="glass"><div className="serif" style={{ fontSize: 28 }}>{u?.name}</div><div className="small muted">{u?.company} · via company plan</div></div>
+      <div className="glass"><div className="eyebrow" style={{ color: "#F6B3A6" }}>If you need help now</div><div className="row" style={{ marginTop: 8 }}><a className="btn pine grow" href="tel:14416">Tele-MANAS 14416</a><a className="btn red grow" href="tel:112">112</a></div></div>
+      <button className="btn s" onClick={async () => { await logout(); nav("/"); }}>Sign out</button></div><Dock on="me" /></Phone>;
+}

@@ -1,0 +1,21 @@
+# Continuous deployment: Cloud Build trigger on pushes to main (see README "CI/CD").
+# Builds the same Dockerfile as scripts/deploy.sh and rolls out a new revision. Env vars, the service account and
+# scaling set by scripts/deploy.sh stay on the service, so secrets never live in GitHub.
+substitutions:
+  _REGION: asia-south1
+  _SERVICE: mindsukh
+  _REPO: cloud-run-source-deploy
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA", "."]
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA"]
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ["run", "deploy", "${_SERVICE}", "--image", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA",
+           "--region", "${_REGION}", "--quiet"]
+images: ["${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA"]
+options: { logging: CLOUD_LOGGING_ONLY }

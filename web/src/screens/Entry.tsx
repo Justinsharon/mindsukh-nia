@@ -1,0 +1,57 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { config, demoSignIn, emailLink, finishEmailLink, me, api, type Me } from "../lib/api";
+import { Phone, Logo, Ic } from "../ui";
+
+export function home(u: Me) { return u.role === "counsellor" ? "/console" : u.role === "hr" ? "/hr" : !u.consent ? "/consent" : !u.onboardingDone ? "/onboarding" : "/home"; }
+
+export function SignIn() {
+  const nav = useNavigate();
+  const [email, setEmail] = useState(""); const [msg, setMsg] = useState(""); const [err, setErr] = useState(""); const [demo, setDemo] = useState(false);
+  useEffect(() => { config().then((c) => setDemo(c.demo)); me().then((u) => u && nav(home(u))).catch(() => {}); }, [nav]);
+  const domain = email.split("@")[1];
+  const send = async () => { setErr(""); try { await emailLink(email); const c = await config(); if (c.offline) { const u = await me(); if (u) nav(home(u)); } else setMsg("Check your inbox for a sign-in link from MindSukh."); } catch (e: any) { setErr(e.message); } };
+  const persona = async (p: "employee" | "counsellor" | "hr") => { setErr(""); try { nav(home(await demoSignIn(p))); } catch (e: any) { setErr(e.message); } };
+  return <Phone bg="full">
+    <div className="top"><Logo /></div>
+    <div style={{ padding: "18px 22px 0" }}><div className="eyebrow">A space that listens</div>
+      <h1 className="serif" style={{ fontSize: 38, lineHeight: 1.05, margin: "10px 0 0" }}>Sometimes, you just <em>need someone</em> to talk to.</h1>
+      <p className="muted" style={{ lineHeight: 1.5 }}>Your company gives you MindSukh for free. Talk to Nia in Hindi, English or both, any time.</p></div>
+    <div className="glass" style={{ margin: "auto 14px 10px", display: "flex", flexDirection: "column", gap: 10 }}>
+      <label className="eyebrow" htmlFor="em">Your work email</label>
+      <input id="em" className="field" type="email" placeholder="you@company.in" value={email} onChange={(e) => setEmail(e.target.value)} />
+      {domain && <div className="small muted">Company detected from @{domain}</div>}
+      <button className="btn p" onClick={send} disabled={!email.includes("@")}>Send me a sign-in link</button>
+      {msg && <div className="small">{msg}</div>}{err && <div className="err">{err}</div>}
+      {demo && <><div className="eyebrow center" style={{ marginTop: 6 }}>Or try the demo as</div>
+        <div className="row"><button className="btn s grow" onClick={() => persona("employee")}>Rohan</button><button className="btn s grow" onClick={() => persona("counsellor")}>Counsellor</button><button className="btn s grow" onClick={() => persona("hr")}>HR</button></div></>}
+    </div>
+    <div className="row small muted" style={{ padding: "0 22px 20px" }}><Ic.lock />Your employer never sees what you say to Nia. Only anonymised totals.</div>
+  </Phone>;
+}
+
+export function Finish() {
+  const nav = useNavigate(); const [err, setErr] = useState("");
+  useEffect(() => { finishEmailLink().then(async () => { const u = await me(); if (u) nav(home(u)); }).catch((e) => setErr(e.message)); }, [nav]);
+  return <Phone bg="full"><div className="mid center">{err ? <div className="err">{err}</div> : <h1 className="q">Signing you in…</h1>}</div></Phone>;
+}
+
+export function Consent() {
+  const nav = useNavigate(); const [lang, setLang] = useState("mixed"); const [tone, setTone] = useState(true);
+  const items = [["Nia is an AI companion, not a doctor.", "It listens, suggests short self-help exercises and connects you to real counsellors. It never diagnoses."],
+    ["Your employer sees totals only.", "Never your name, your words or your sessions. Groups under 10 people are hidden."],
+    ["Your conversations stay with MindSukh.", "Transcripts help Nia remember you. If a counsellor joins, Nia takes notes for them only. You can delete everything any time."],
+    ["If you may be unsafe, a person steps in.", "Our on-call counsellor may join the call and, with a human decision, bring in Tele-MANAS 14416."]];
+  return <Phone bg="full">
+    <div className="top"><Logo /><span className="grow" /><span className="pill">Step 1 of 3</span></div>
+    <div className="scroll">
+      <div className="eyebrow">Before we begin</div><h1 className="serif" style={{ fontSize: 30, margin: 0 }}>What stays <em>private</em>, and what doesn’t</h1>
+      <div className="glass">{items.map(([b, t]) => <p key={b} style={{ margin: "0 0 12px", lineHeight: 1.45 }}><b>{b}</b> <span className="muted">{t}</span></p>)}</div>
+      <div className="eyebrow">I’d like to talk in</div>
+      <div className="row">{[["en", "English"], ["hi", "हिंदी"], ["mixed", "Both, mixed"]].map(([k, l]) => <button key={k} className={"chip grow" + (lang === k ? " on" : "")} onClick={() => setLang(k)}>{l}</button>)}</div>
+      <label className="glass row" style={{ cursor: "pointer", marginTop: 12 }}><input type="checkbox" checked={tone} onChange={(e) => setTone(e.target.checked)} style={{ width: 24, height: 24 }} />
+        <span className="grow small"><b>Let Nia notice how I sound.</b> <span className="muted">If a counsellor joins, they see a few plain words like “tired, speaking slowly”. Your voice recording is never saved, and it is never a score.</span></span></label>
+    </div>
+    <div className="foot"><button className="btn p" onClick={async () => { await api("/api/consent", { language: lang, voiceTone: tone }); nav("/onboarding"); }}>I understand, continue</button></div>
+  </Phone>;
+}

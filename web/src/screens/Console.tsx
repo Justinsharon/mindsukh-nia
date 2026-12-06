@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, logout } from "../lib/api";
+import { startCall } from "../lib/rtc";
+import { A } from "../ui";
+
+function useEvery<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
+  const [v, setV] = useState<T | null>(null); const [err, setErr] = useState("");
+  useEffect(() => { let on = true; const tick = () => fn().then((x) => on && (setV(x), setErr(""))).catch((e) => on && setErr(e.message)); tick(); const t = setInterval(tick, ms); return () => { on = false; clearInterval(t); }; }, deps); // eslint-disable-line
+  return [v, err] as const;
+}
+
+export function Banner({ who, on }: { who: "Care" | "HR"; on: string }) {
+  const nav = useNavigate();
+  const links = who === "Care" ? [["Alerts", "/console"]] : [["Overview", "/hr"]];
+  return <div className="dban"><img src={A("ph_banner.webp")} alt="" /><nav aria-label={who}>
+    <span className="serif" style={{ color: "var(--cream)", fontSize: 24, marginRight: 8 }}>MindSukh {who}</span>
+    {links.map(([l, to]) => <Link key={to} className={"pill" + (on === l ? " on" : "")} to={to}>{l}</Link>)}
+    <span style={{ flex: 1 }} /><button className="pill" onClick={async () => { await logout(); nav("/"); }}>Sign out</button></nav></div>;
+}
+
+const ROUTE: Record<string, [string, string]> = { crisis: ["CRISIS ROUTE", "#B5473A"], medical: ["MEDICAL", "#B5473A"], counsellor: ["ASKED FOR A PERSON", "#2E4A3A"], support: ["SUPPORT", "#2E4A3A"], followup: ["24-HOUR FOLLOW-UP", "#2E4A3A"] };
+const ago = (t?: number) => (t ? `${Math.max(0, Math.round(Date.now() / 1000 - t))} s` : "");
+
+export function Queue() {
+  const [d, err] = useEvery(() => api("/api/alerts"), 2000);
+  return <div className="desk"><Banner who="Care" on="Alerts" /><main className="dmain">
+    <div className="k">Alert queue</div><h1 className="serif" style={{ fontSize: 44, margin: "6px 0 18px" }}>{d?.alerts?.filter((a: any) => a.status === "waiting").length || "No one"} <em style={{ color: "var(--pine)" }}>waiting</em> for a person</h1>
+    {err && <div className="err">{err}</div>}
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>{d?.alerts?.map((a: any) => { const [label, col] = ROUTE[a.route] || ROUTE.support;
+      return <Link key={a.id} to={`/console/alert/${a.id}`} className="panel" style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", textDecoration: "none", color: "inherit", border: a.route === "crisis" ? "2px solid #B5473A" : undefined }}>
+        <span className="tag" style={{ background: col, color: "#fff" }}>{label}</span>
+        <div style={{ flex: "1 1 300px" }}><b>{a.name}</b> · <span style={{ color: "#56615A" }}>{a.language}</span><div style={{ color: "#3B463F", marginTop: 4 }}>{a.quote ? `Said: “${a.quote}”` : a.reason}</div></div>
+        <b>{a.status === "joined" ? `Joined in ${a.secondsToJoin}s` : ago(a.createdAt)}</b><span className="btn p" style={{ minHeight: 44 }}>{a.status === "joined" ? "Open" : "Join now"}</span></Link>; })}
+      {d && !d.alerts?.length && <div className="panel">Nothing waiting. Crisis routes ring every on-call counsellor; if nobody joins in 60 s, Nia says so honestly, gives Tele-MANAS 14416 and 112, and stays on.</div>}</div>
+  </main></div>;
+}
+
+export function AlertView() {
+  const { id = "" } = useParams(); const [d, err] = useEvery(() => api(`/api/alerts/${id}`), 2000, [id]);
+  const [inCall, setInCall] = useState(false); const audio = useRef<HTMLAudioElement>(null); const stopRef = useRef<() => void>();
+  const a = d?.alert; const crisis = a?.route === "crisis" || a?.route === "medical";
+  const join = async () => { await api(`/api/alerts/${id}/join`, {}); stopRef.current = await startCall(id, "counsellor", (s) => { if (audio.current) { audio.current.srcObject = s; audio.current.play().catch(() => {}); } }); setInCall(true); };
+  useEffect(() => () => stopRef.current?.(), []);
+  if (!a) return <div className="desk"><Banner who="Care" on="Alerts" /><main className="dmain">{err ? <div className="err">{err}</div> : "Loading…"}</main></div>;
+  return <div className="desk" style={crisis ? { background: "#F4F1EC" } : undefined}><Banner who="Care" on="Alerts" /><main className="dmain">
+    <div className="k" style={crisis ? { color: "#9A3B2F" } : undefined}>{(ROUTE[a.route] || ROUTE.support)[0]} · {a.name}</div>
+    <h1 className="serif" style={{ fontSize: 40, margin: "6px 0 18px" }}>{a.status === "joined" ? "You're on the call. You decide what happens next." : "Read this, then join. They won't repeat themselves."}</h1>
+    <div className="grid2">
+      <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="panel ink"><div className="k" style={{ color: "#F4C4A1" }}>Context card · written by Nia</div><p className="serif" style={{ fontSize: 21, lineHeight: 1.35, margin: "8px 0 0" }}>{a.contextCard || a.reason}</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}><span className="pill">Route · {a.route}</span><span className="pill">{a.language}</span>{a.tone && <span className="pill" title={a.tone.notes}>Sounds · {a.tone.tone}</span>}{d.person?.focusAreas?.map((f: string) => <span key={f} className="pill">{f}</span>)}</div></div>
+        {a.tone?.notes && <div className="panel"><div className="k">How they sound · Gemini read of voice tone</div><p style={{ margin: "6px 0" }}>{a.tone.notes}</p><div style={{ fontSize: 13, color: "#56615A" }}>Energy {a.tone.energy} · pace {a.tone.pace}. A hint, not an assessment. Audio is not stored.</div></div>}
+        {a.quote && <div className="panel"><div className="k">Why this route</div><p style={{ borderLeft: "4px solid #B5473A", paddingLeft: 12 }}>“{a.quote}”</p><div style={{ fontSize: 13, color: "#56615A" }}>Route set by {a.by === "triage" ? "triage + phrase check" : "Nia"}. No risk score is used.</div></div>}
+        {crisis && <div className="panel" style={{ border: "2px solid #B5473A" }}><b style={{ color: "#9A3B2F" }}>Bring in Tele-MANAS 14416</b><p style={{ fontSize: 14 }}>Only with the employee's agreement, and stay on through the handover. In immediate danger, guide them to dial 112 from their own phone.</p>
+          <button className="btn" style={{ background: "#B5473A", color: "#fff", width: "100%" }} disabled={a.telemanas === "joined_simulated"} onClick={() => api(`/api/alerts/${id}/telemanas`, {})}>{a.telemanas === "joined_simulated" ? "Tele-MANAS on the call (simulated)" : "Dial Tele-MANAS into this call (demo: simulated)"}</button>
+          <div style={{ fontSize: 12.5, marginTop: 8, color: "#56615A" }}>Demo build: never dials the real 14416.</div></div>}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>{a.status !== "joined" ? <button className="btn p" style={{ flex: 1 }} onClick={join}>Join call</button> : !inCall ? <button className="btn p" style={{ flex: 1 }} onClick={join}>Reconnect audio</button> : <span className="pill" style={{ background: "#E4ECE6", color: "var(--pine)" }}>Voice connected</span>}
+          <Link className="btn s" style={{ flex: 1 }} to={`/console/plan/${a.uid}`}>Update care plan</Link><button className="btn s" onClick={() => api(`/api/alerts/${id}/close`, {})}>Close</button></div>
+      </section>
+      <section className="panel"><div className="k">Live transcript · shared with you only</div><div style={{ maxHeight: 520, overflow: "auto" }}>{d.lines.map((l: any, i: number) => <div key={i} className="line"><b style={l.role === "nia" ? { color: "#8A4B22" } : undefined}>{l.role === "nia" ? "NIA" : a.name.toUpperCase()}</b>{l.text}</div>)}</div></section>
+    </div><audio ref={audio} autoPlay /></main></div>;
+}
+
+export function PlanEditor() {
+  const { uid = "" } = useParams(); const nav = useNavigate(); const [d, setD] = useState<any>(null); const [msg, setMsg] = useState("");
+  const [g, setG] = useState({ title: "15-minute walk", frequency: "3 times a week", why: "Your energy dips after lunch. Let's build on the walk that helped.", content: "AU-07" });
+  useEffect(() => { api(`/api/careplan/${uid}`).then(setD); }, [uid]);
+  const save = async () => { const r = await api(`/api/careplan/${uid}`, { goal: { ...g, title: `${g.title}, ${g.frequency}` }, note: "added goal" }); setMsg(`Saved as plan v${r.version}. It now shows on their care plan, re-ranks recommendations and Nia will pick it up next call.`); api(`/api/careplan/${uid}`).then(setD); };
+  return <div className="desk"><Banner who="Care" on="Alerts" /><main className="dmain">
+    <div className="k">Update care plan · {d?.name}</div><h1 className="serif" style={{ fontSize: 40, margin: "6px 0 18px" }}>Your change flows into their goals, content and Nia.</h1>
+    <div className="grid2"><section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <label>Goal, in words they'll see<input value={g.title} onChange={(e) => setG({ ...g, title: e.target.value })} /></label>
+      <label>How often<input value={g.frequency} onChange={(e) => setG({ ...g, frequency: e.target.value })} /></label>
+      <label>Why (shown to them)<textarea rows={2} value={g.why} onChange={(e) => setG({ ...g, why: e.target.value })} /></label>
+      <label>Link content<select value={g.content} onChange={(e) => setG({ ...g, content: e.target.value })}>{d?.library?.map((i: any) => <option key={i.id} value={i.id}>{i.title}</option>)}</select></label>
+      <button className="btn p" onClick={save}>Save as new plan version</button>{msg && <div className="panel" style={{ background: "#E4ECE6" }}>{msg}</div>}
+      <button className="btn s" onClick={() => nav(-1)}>Back</button></section>
+      <aside className="panel ink"><div className="k">Current plan · v{d?.plan?.version || 0}</div>{(d?.plan?.goals || []).map((x: any, i: number) => <div key={i} className="line" style={{ borderColor: "rgba(255,255,255,.15)", color: "var(--cream)" }}>{x.title} <span style={{ opacity: 0.7 }}>· {x.source}</span></div>)}
+        <div className="k" style={{ marginTop: 16 }}>Who wins</div><p>Counsellor goals beat Nia's suggestions, which beat defaults.</p></aside></div>
+  </main></div>;
+}
+
+function AskHR() {
+  const [q, setQ] = useState(""); const [busy, setBusy] = useState(false); const [log, setLog] = useState<{ q: string; a: string; refused?: boolean }[]>([]);
+  const ask = async (text: string) => { if (!text.trim()) return; setBusy(true); setQ("");
+    try { const r = await api("/api/hr/ask", { question: text }); setLog((l) => [...l, { q: text, a: r.answer, refused: r.refused }]); }
+    catch (e: any) { setLog((l) => [...l, { q: text, a: e.message || "Couldn't answer right now." }]); } finally { setBusy(false); } };
+  return <div className="panel" style={{ marginTop: 14 }}><div className="k">Ask about your people · Gemini, aggregates only</div>
+    {log.map((m, i) => <div key={i} style={{ margin: "10px 0" }}><b>{m.q}</b><p style={{ margin: "4px 0", color: m.refused ? "#9A3B2F" : undefined }}>{m.a}</p></div>)}
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>{["Which team needs attention?", "Is support use going up?", "What should we try next month?"].map((s) => <button key={s} className="pill" disabled={busy} onClick={() => ask(s)}>{s}</button>)}</div>
+    <form onSubmit={(e) => { e.preventDefault(); ask(q); }} style={{ display: "flex", gap: 8 }}><input aria-label="Your question" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about trends or teams. Never about a person." style={{ flex: 1, minHeight: 48, borderRadius: 14, border: "1px solid #D9D2C8", padding: "0 14px", font: "inherit" }} /><button className="btn p" disabled={busy}>{busy ? "Thinking…" : "Ask"}</button></form></div>;
+}
+
+export function HR() {
+  const [d, err] = useEvery(() => api("/api/hr/overview"), 15000);
+  const idx: [string, number][] = d?.index || [["Jun", 52], ["Jul", 54], ["Aug", 57], ["Sep", 61], ["Oct", 64], ["Nov", 68]];
+  const sup: [string, string][] = d?.supported || [["Nia only", "71%"], ["Counsellor", "24%"], ["Urgent help", "5%"]];
+  return <div className="desk"><Banner who="HR" on="Overview" /><main className="dmain">
+    <div className="panel" style={{ background: "#E4ECE6", boxShadow: "none" }}>Aggregates only. Groups under 10 people are hidden. Crisis details never appear here.</div>
+    {err && <div className="err" style={{ marginTop: 10 }}>{err}</div>}
+    <div className="k" style={{ marginTop: 18 }}>Wellbeing overview · {d?.company || "Acme Tech"} · {d?.month || "November"}</div><h1 className="serif" style={{ fontSize: 44, margin: "6px 0 18px" }}>Your people are <em style={{ color: "var(--pine)" }}>feeling better.</em></h1>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>{(d?.kpis || [["Wellbeing index", "68", "↑ 4 since October"], ["Using support", "31%", "↑ from 6% with the EAP"], ["First session in", "1.2 days", "↓ from 9 days"], ["Show-up rate", "88%", "↑ from 75%"]]).map(([k, v, s]: string[]) => <div key={k} className="panel" style={{ flex: "1 1 200px" }}><div className="k">{k}</div><div className="serif" style={{ fontSize: 48 }}>{v}</div><b style={{ color: "#3D6B4F", fontSize: 13 }}>{s}</b></div>)}</div>
+    <div className="grid2" style={{ marginTop: 14 }}><div className="panel"><div className="k">Wellbeing index · last six months</div><div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}><img src={A("iso_index.webp")} alt="Isometric bars of the wellbeing index rising" style={{ flex: "1 1 240px", maxWidth: 360 }} /><table className="t" style={{ flex: "1 1 200px" }}><tbody>{idx.map(([m, v]) => <tr key={m}><td>{m}</td><td><b>{v}</b></td></tr>)}</tbody></table></div></div>
+      <div className="panel"><div className="k">How people were supported</div><div style={{ display: "flex", gap: 14, alignItems: "center" }}><img src={A("iso_support.webp")} alt="" style={{ width: 110 }} /><table className="t"><tbody>{sup.map(([k, v]) => <tr key={k}><td>{k}</td><td><b>{v}</b></td></tr>)}</tbody></table></div><p style={{ fontSize: 13, color: "#56615A" }}>Everyone routed to urgent help reached a person. Live escalations: {d?.liveEscalations ?? "…"}.</p></div></div>
+    {d?.teams && <div className="panel" style={{ marginTop: 14 }}><div className="k">Teams</div><table className="t"><tbody>{d.teams.map((t: any[]) => <tr key={t[0]}><td>{t[0]}</td><td>{t[1]}</td><td><b>{t[2] ?? ""}</b></td><td>{t[3] ?? ""}</td></tr>)}</tbody></table></div>}
+    <AskHR />
+  </main></div>;
+}

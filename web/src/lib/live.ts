@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { token } from "./api";
+
+export type Line = { role: "user" | "nia"; text: string; final: boolean };
+export type Route = "support" | "counsellor" | "crisis" | "medical";
+export type Handoff = { status: "none" | "requested" | "joined" | "timeout"; alertId?: string; counsellor?: string; telemanas?: boolean };
+
+const b64 = (buf: ArrayBuffer) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); };
+const unb64 = (s: string) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Int16Array(u.buffer); };
+
+/** Live voice session with Nia over /ws/nia (16 kHz mic up, 24 kHz audio down). */
+export function useNia(mode: "onboarding" | "call" | "checkin") {
+  const [status, setStatus] = useState<"idle" | "connecting" | "listening" | "speaking" | "ended" | "error" | "mic_blocked">("idle");
+  const [lines, setLines] = useState<Line[]>([]);
+  const [route, setRoute] = useState<Route>("support");
+  const [handoff, setHandoff] = useState<Handoff>({ status: "none" });
+  const [tools, setTools] = useState<{ name: string; result?: any; args?: any }[]>([]);
+  const [error, setError] = useState("");
+  const [muted, setMuted] = useState(false);
+  const ws = useRef<WebSocket | null>(null);
+  const out = useRef<AudioContext | null>(null);
+  const mic = useRef<AudioContext | null>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const nextT = useRef(0);
+  const sources = useRef<AudioBufferSourceNode[]>([]);
+  const mutedRef = useRef(false);
+  const handoffRef = useRef<Handoff>({ status: "none" });
+  mutedRef.current = muted;
+  handoffRef.current = handoff;
+
+  const flush = () => { sources.current.forEach((s) => { try { s.stop(); } catch { /* */ } }); sources.current = []; if (out.current) nextT.current = out.current.currentTime; };
+
+  const play = (pcm: Int16Array) => {
+    const ctx = out.current; if (!ctx || handoffRef.current.status === "joined") return;
+    const f = new Float32Array(pcm.length); for (let i = 0; i < pcm.length; i++) f[i] = pcm[i] / 32768;
+    const buf = ctx.createBuffer(1, f.length, 24000); buf.getChannelData(0).set(f);
+    const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+    const at = Math.max(ctx.currentTime, nextT.current); src.start(at); nextT.current = at + buf.duration;
+    sources.current.push(src); setStatus("speaking");
+    src.onended = () => { sources.current = sources.current.filter((s) => s !== src); if (!sources.current.length) setStatus((s) => (s === "speaking" ? "listening" : s)); };
+  };
+
+  const upsert = (l: Line) => setLines((prev) => {
+    const last = prev[prev.length - 1];
+    if (last && last.role === l.role && !last.final) return [...prev.slice(0, -1), l];
+    return [...prev, l];
+  });
+
+  const stop = useCallback(() => {
+    try { ws.current?.send(JSON.stringify({ type: "hangup" })); } catch { /* */ }
+    ws.current?.close(); ws.current = null; flush();
+    stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null;
+    mic.current?.close().catch(() => {}); mic.current = null;
+    setStatus((s) => (s === "error" ? s : "ended"));
+  }, []);
+
+  const start = useCallback(async () => {
+    setStatus("connecting"); setError(""); setLines([]);
+    out.current = out.current && out.current.state !== "closed" ? out.current : new AudioContext({ sampleRate: 24000 });
+    await out.current.resume();
+    const t = await token();
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const sock = new WebSocket(`${proto}//${location.host}/ws/nia?mode=${mode}&token=${encodeURIComponent(t || "")}`);
+    ws.current = sock;
+    sock.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === "audio") play(unb64(m.data));
+      else if (m.type === "transcript") upsert({ role: m.role, text: m.text, final: m.final });
+      else if (m.type === "interrupted") { flush(); setStatus("listening"); }
+      else if (m.type === "route") setRoute(m.route);
+      else if (m.type === "handoff") setHandoff((h) => ({ ...h, status: m.status, alertId: m.alertId || h.alertId, counsellor: m.counsellor || h.counsellor }));
+      else if (m.type === "telemanas") setHandoff((h) => ({ ...h, telemanas: true }));
+      else if (m.type === "tool") setTools((x) => [...x, { name: m.name, args: m.args }]);
+      else if (m.type === "tool_result") setTools((x) => [...x, { name: m.name, result: m.result }]);
+      else if (m.type === "end_call") stop();
+      else if (m.type === "error") { setError(m.message); setStatus("error"); }
+    };
+    sock.onclose = () => { if (ws.current === sock) { ws.current = null; setStatus((s) => (s === "ended" ? s : "ended")); } };
+    sock.onopen = async () => {
+      setStatus("listening");
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+        stream.current = s;
+        const ctx = new AudioContext({ sampleRate: 16000 }); mic.current = ctx;
+        const srcNode = ctx.createMediaStreamSource(s);
+        const proc = ctx.createScriptProcessor(2048, 1, 1);
+        srcNode.connect(proc); proc.connect(ctx.destination);
+        proc.onaudioprocess = (ev) => {
+          if (mutedRef.current || sock.readyState !== WebSocket.OPEN || handoffRef.current.status === "joined") return;
+          const inp = ev.inputBuffer.getChannelData(0); const pcm = new Int16Array(inp.length);
+          for (let i = 0; i < inp.length; i++) { const v = Math.max(-1, Math.min(1, inp[i])); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+          sock.send(JSON.stringify({ type: "audio", data: b64(pcm.buffer) }));
+        };
+      } catch { setStatus("mic_blocked"); }
+    };
+  }, [mode, stop]);
+
+  const say = useCallback((text: string) => { ws.current?.send(JSON.stringify({ type: "text", text })); setLines((p) => [...p, { role: "user", text, final: true }]); }, []);
+
+  useEffect(() => () => stop(), [stop]);
+  return { status, lines, route, handoff, tools, error, muted, setMuted, start, stop, say };
+}

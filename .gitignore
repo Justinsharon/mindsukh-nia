@@ -1,0 +1,13 @@
+node_modules/
+.venv/
+__pycache__/
+web/dist/
+server/.env
+*.tsbuildinfo
+*.zip
+.env
+*.raw.mp4
+.DS_Store
+research/kintsugi_dam/dam/
+research/**/*.wav
+shadow_report.csv
