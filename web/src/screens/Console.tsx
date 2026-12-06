@@ -27,6 +27,7 @@ export function Queue() {
   return <div className="desk"><Banner who="Care" on="Alerts" /><main className="dmain">
     <div className="k">Alert queue</div><h1 className="serif" style={{ fontSize: 44, margin: "6px 0 18px" }}>{d?.alerts?.filter((a: any) => a.status === "waiting").length || "No one"} <em style={{ color: "var(--pine)" }}>waiting</em> for a person</h1>
     {err && <div className="err">{err}</div>}
+    {new URLSearchParams(location.search).get("closed") && <div className="panel" role="status" style={{ marginBottom: 12, background: "#E4ECE6" }}>Alert closed. A follow-up session has been proposed, and a 24-hour check-in will appear here tomorrow.</div>}
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>{d?.alerts?.map((a: any) => { const [label, col] = ROUTE[a.route] || ROUTE.support;
       return <Link key={a.id} to={`/console/alert/${a.id}`} className="panel" style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", textDecoration: "none", color: "inherit", border: a.route === "crisis" ? "2px solid #B5473A" : undefined }}>
         <span className="tag" style={{ background: col, color: "#fff" }}>{label}</span>
@@ -42,6 +43,13 @@ export function AlertView() {
   const a = d?.alert; const crisis = a?.route === "crisis" || a?.route === "medical";
   const join = async () => { await api(`/api/alerts/${id}/join`, {}); stopRef.current = await startCall(id, "counsellor", (s) => { if (audio.current) { audio.current.srcObject = s; audio.current.play().catch(() => {}); } }); setInCall(true); };
   useEffect(() => () => stopRef.current?.(), []);
+  const nav = useNavigate(); const [closing, setClosing] = useState(false); const [closeErr, setCloseErr] = useState("");
+  const close = async () => {
+    if (crisis && a?.status !== "joined" && !confirm("Close this crisis alert without anyone joining? Only do this if the person is safe and supported.")) return;
+    setClosing(true); setCloseErr("");
+    try { await api(`/api/alerts/${id}/close`, {}); stopRef.current?.(); nav("/console?closed=1"); }
+    catch (e: any) { setCloseErr("Couldn't close: " + (e.message || "try again")); setClosing(false); }
+  };
   if (!a) return <div className="desk"><Banner who="Care" on="Alerts" /><main className="dmain">{err ? <div className="err">{err}</div> : "Loading…"}</main></div>;
   return <div className="desk" style={crisis ? { background: "#F4F1EC" } : undefined}><Banner who="Care" on="Alerts" /><main className="dmain">
     <div className="k" style={crisis ? { color: "#9A3B2F" } : undefined}>{(ROUTE[a.route] || ROUTE.support)[0]} · {a.name}</div>
@@ -56,7 +64,8 @@ export function AlertView() {
           <button className="btn" style={{ background: "#B5473A", color: "#fff", width: "100%" }} disabled={a.telemanas === "joined_simulated"} onClick={() => api(`/api/alerts/${id}/telemanas`, {})}>{a.telemanas === "joined_simulated" ? "Tele-MANAS on the call (simulated)" : "Dial Tele-MANAS into this call (demo: simulated)"}</button>
           <div style={{ fontSize: 12.5, marginTop: 8, color: "#56615A" }}>Demo build: never dials the real 14416.</div></div>}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>{a.status !== "joined" ? <button className="btn p" style={{ flex: 1 }} onClick={join}>Join call</button> : !inCall ? <button className="btn p" style={{ flex: 1 }} onClick={join}>Reconnect audio</button> : <span className="pill" style={{ background: "#E4ECE6", color: "var(--pine)" }}>Voice connected</span>}
-          <Link className="btn s" style={{ flex: 1 }} to={`/console/plan/${a.uid}`}>Update care plan</Link><button className="btn s" onClick={() => api(`/api/alerts/${id}/close`, {})}>Close</button></div>
+          <Link className="btn s" style={{ flex: 1 }} to={`/console/plan/${a.uid}`}>Update care plan</Link><button className="btn s" disabled={closing} onClick={close}>{closing ? "Closing…" : "Close"}</button></div>
+        {closeErr && <div className="err">{closeErr}</div>}
       </section>
       <section className="panel"><div className="k">Live transcript · shared with you only</div><div style={{ maxHeight: 520, overflow: "auto" }}>{d.lines.map((l: any, i: number) => <div key={i} className="line"><b style={l.role === "nia" ? { color: "#8A4B22" } : undefined}>{l.role === "nia" ? "NIA" : a.name.toUpperCase()}</b>{l.text}</div>)}</div></section>
     </div><audio ref={audio} autoPlay /></main></div>;

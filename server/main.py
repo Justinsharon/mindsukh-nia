@@ -427,19 +427,28 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
     )
 
+    def merge(role: str, text: str, finished: bool) -> None:
+        """Live API sends incremental chunks, then (with finished) the full sentence again. Keep it once."""
+        cur = st[role]
+        squash = lambda x: "".join(x.split())  # noqa: E731
+        if finished and cur and squash(text).startswith(squash(cur)[:24]):
+            st[role] = text
+        else:
+            st[role] = cur + text
+
     async def downstream() -> None:
         async for ev in live_runner.run_live(user_id=uid, session_id=sid, live_request_queue=q, run_config=run_config):
             if ev.input_transcription and ev.input_transcription.text:
                 if st["nia"]:
                     flush("nia")
-                st["user"] += ev.input_transcription.text
+                merge("user", ev.input_transcription.text, bool(ev.input_transcription.finished))
                 await send({"type": "transcript", "role": "user", "text": st["user"], "final": False})
                 if ev.input_transcription.finished:
                     flush("user")
             if ev.output_transcription and ev.output_transcription.text:
                 if st["user"]:
                     flush("user")
-                st["nia"] += ev.output_transcription.text
+                merge("nia", ev.output_transcription.text, bool(ev.output_transcription.finished))
                 await send({"type": "transcript", "role": "nia", "text": st["nia"], "final": False})
                 if ev.output_transcription.finished:
                     flush("nia")
