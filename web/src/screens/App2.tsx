@@ -19,8 +19,8 @@ export function ComeBack() {
 }
 
 export function Home() {
-  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null); const [fu, setFu] = useState<any>(null);
-  useEffect(() => { api("/api/me/followup").then((r) => setFu(r.followup)).catch(() => {}); }, []);
+  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null); const [fu, setFu] = useState<any>(null); const [qd, setQd] = useState(false);
+  useEffect(() => { api("/api/me/followup").then((r) => setFu(r.followup)).catch(() => {}); api("/api/me/measures").then((r) => setQd(!!r.due)).catch(() => {}); }, []);
   useEffect(() => { api("/api/me/open-crisis").then((r: any) => { if (r.alertId && sessionStorage.getItem("ms_comeback_skip") !== r.alertId) nav(`/comeback?id=${encodeURIComponent(r.alertId)}&c=${encodeURIComponent(r.counsellor || "")}`); }).catch(() => {}); }, []); // eslint-disable-line
   useEffect(() => { me().then(setU); api("/api/recommend").then(setRec).catch(() => {}); api("/api/nudges").then((r) => setNudge(r.nudge)).catch(() => {}); }, []);
   const hour = new Date().getHours(); const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -38,6 +38,7 @@ export function Home() {
       : <div className="glass row span"><Link to="/call" aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
         <div className="grow"><div className="serif" style={{ fontSize: 20 }}>Talk it through with <em>Nia</em></div><div className="small muted">Hindi &amp; English · private</div>
           <div className="row" style={{ marginTop: 8 }}><Link className="btn p grow" style={{ minHeight: 48 }} to="/call"><Ic.mic />Talk</Link><Link className="btn s grow" style={{ minHeight: 48 }} to="/chat"><Ic.chat />Chat</Link></div></div></div>}
+      {qd && <Link className="glass row" to="/measures" style={{ textDecoration: "none" }}><img src={A("pb_calm.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>How have the last two weeks been?</b><div className="small muted">16 quick taps, about 2 minutes · shared with your counsellor</div></div></Link>}
       <Link className="glass row" to="/checkin" style={{ textDecoration: "none" }}><img src={A("pb_okay.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>Today's 2-minute check-in</b><div className="small muted">Mood, stress, sleep, your goal and one question</div></div></Link>
       {top && <Link className="glass row" to={`/play/${top.id}`} style={{ textDecoration: "none" }}><img src={A(COVERS[top.cover])} alt="" style={{ width: 52, height: 52, borderRadius: 14 }} /><div className="grow"><div className="eyebrow">One thing for tonight</div><b>{top.title}</b> <span className="muted">· {top.mins} min</span><div className="small muted">{top.why}</div></div></Link>}
       <Link className="glass row" to="/week" style={{ textDecoration: "none" }}><div className="grow"><b>Your week</b><div className="small muted">See how this week has felt</div></div><Ic.send /></Link>
@@ -52,7 +53,7 @@ export function Chat() {
   const [t, setT] = useState(""); const [sid, setSid] = useState<string>(); const [busy, setBusy] = useState(false); const [route, setRoute] = useState("support"); const [alertId, setAlertId] = useState("");
   const ref = useRef<HTMLDivElement>(null); useEffect(() => { ref.current?.scrollTo({ top: 1e6 }); }, [lines]);
   const send = async (text: string) => { setLines((l) => [...l, { role: "user", text }]); setBusy(true);
-    try { const r = await api("/api/chat", { text, session_id: sid }); setSid(r.session_id); setRoute(r.route); if (r.alertId) setAlertId(r.alertId); setLines((l) => [...l, { role: "nia", text: r.reply }]); } catch (e: any) { setLines((l) => [...l, { role: "nia", text: "Sorry, I couldn't reply just now. " + e.message }]); } setBusy(false); };
+    try { const r = await api("/api/chat", { text, session_id: sid, turn: lines.filter((l) => l.role === "user").length + 1 }); setSid(r.session_id); setRoute(r.route); if (r.alertId) setAlertId(r.alertId); setLines((l) => [...l, { role: "nia", text: r.reply }]); } catch (e: any) { setLines((l) => [...l, { role: "nia", text: "Sorry, I couldn't reply just now. " + e.message }]); } setBusy(false); };
   return <Phone bg="sky">
     <Top back="/home" title={<span className="pill"><img src={A("orb_idle.webp")} alt="" style={{ width: 22 }} />Nia</span>} right={<Link className="icb" to="/call" aria-label="Switch to voice"><Ic.mic /></Link>} />
     {route === "medical" && <div style={{ padding: "0 14px" }}><a className="call112" href="tel:112"><Ic.alert s={24} /><span><b style={{ display: "block" }}>Call 112 now</b>Ambulance and emergency services</span></a></div>}

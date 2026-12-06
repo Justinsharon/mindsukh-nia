@@ -118,3 +118,55 @@ export function Record() {
       <div className="row small muted span"><Ic.lock />Your employer never sees your name, your conversations or anything Nia notices.</div>
     </div><Dock on="me" /></Phone>;
 }
+
+/** Two-weekly PHQ-9 + GAD-7: one question per screen, tap only. The person never sees a score. */
+export function Measures() {
+  const nav = useNavigate(); const [q, setQ] = useState<any>(null); const [i, setI] = useState(-1); const [ans, setAns] = useState<number[]>([]); const [busy, setBusy] = useState(false);
+  useEffect(() => { api("/api/me/measures").then(setQ).catch(() => setQ({ due: false })); }, []);
+  const items = q ? [...q.questions.phq9, ...q.questions.gad7] : []; const N = items.length;
+  const pick = async (v: number) => {
+    const next = [...ans.slice(0, i), v]; setAns(next);
+    if (i + 1 < N) { setI(i + 1); return; }
+    setBusy(true);
+    try { const r = await api("/api/me/measures", { phq9: next.slice(0, 9), gad7: next.slice(9), language: q.language });
+      if (r.route === "crisis" && r.alertId) nav(`/call?resume=${encodeURIComponent(r.alertId)}`); else setI(N); }
+    finally { setBusy(false); } };
+  const it = items[i];
+  return <Phone bg="sky">
+    <div className="top"><button className="icb" aria-label="Back" onClick={() => (i > 0 && i < N ? setI(i - 1) : nav("/home"))}><Ic.back /></button>
+      <div className="grow center">{i >= 0 && i < N && <span className="pill">{i + 1} of {N}</span>}</div><span style={{ width: 48 }} /></div>
+    <div className="mid">
+      {i < 0 && <div className="glass center"><h1 className="q">How have the last <em>two weeks</em> been?</h1><p className="muted">16 quick taps, about 2 minutes. Your answers go to your counsellor so they can see how things are changing. Your employer never sees them.</p></div>}
+      {it && <div className="glass"><div className="small muted center" style={{ fontWeight: 600 }}>{q.questions.stem}</div>{q.questions.stemAlt && <div className="small muted center">{q.questions.stemAlt}</div>}
+        <h1 className="q center" style={{ marginTop: 10, fontSize: 25 }}>{it.text}</h1>{it.alt && <p className="center muted" style={{ margin: "6px 0 0" }}>{it.alt}</p>}
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 18 }}>{q.questions.options.map((o: string, k: number) => <button key={o} className={"chip" + (ans[i] === k ? " on" : "")} disabled={busy} onClick={() => pick(k)}>{o}{q.questions.optionsAlt?.[k] ? <span className="small" style={{ opacity: 0.75 }}>&nbsp;· {q.questions.optionsAlt[k]}</span> : null}</button>)}</div></div>}
+      {i === N && N > 0 && <div className="glass center"><h1 className="q">Thank you. <em>That's done.</em></h1><p className="muted">Your answers are with your counsellor. If anything you said needs a person, they'll reach out today.</p></div>}
+      {q && !q.due && i < 0 && <div className="glass small center">Nothing due right now. This comes round every two weeks.</div>}
+    </div>
+    <div className="foot">{i < 0 && q?.due && <><button className="btn p" onClick={() => setI(0)}>Start</button><button className="link center" onClick={async () => { await api("/api/me/measures/snooze", {}); nav("/home"); }}>Remind me in 3 days</button></>}
+      {i === N && <Link className="btn p" to="/home">Back to home</Link>}
+      <div className="center small muted">In crisis? Tele-MANAS 14416 · Emergency 112</div></div>
+  </Phone>;
+}
+
+/** My exercises: thought records, small planned activities and parked worries from conversations with Nia. */
+export function Exercises() {
+  const [d, setD] = useState<any>(null); const load = () => api("/api/me/cbt").then(setD); useEffect(() => { load(); }, []);
+  const items = (d?.items || []) as any[];
+  const acts = items.filter((x) => x.kind === "activity"), thoughts = items.filter((x) => x.kind === "thought"), worries = items.filter((x) => x.kind === "worry" && x.parked);
+  return <Phone bg="ridge"><Top back="/plan" title={<span className="pill">My exercises</span>} />
+    <div className="scroll tiles">
+      <h1 className="serif span" style={{ fontSize: 32, margin: 0 }}>Small things, <em>done with Nia</em></h1>
+      <div className="glass span"><div className="eyebrow">Planned activities</div>
+        {acts.map((a) => <div key={a.id} className="jrow"><span className="jd">{a.done ? <Ic.check s={13} /> : "·"}</span><div className="grow"><div>{a.activity}</div><div className="small muted">{a.done == null ? a.when : a.done ? `Done${a.felt ? ` · ${a.felt}` : ""}` : "Didn't happen, and that's fine"}</div>
+          {a.done == null && <div className="row" style={{ gap: 6, marginTop: 8 }}><button className="pill" onClick={async () => { await api(`/api/me/cbt/${a.id}`, { done: true, felt: "" }); load(); }}>Did it ✓</button><button className="pill" onClick={async () => { await api(`/api/me/cbt/${a.id}`, { done: false }); load(); }}>Not this time</button></div>}</div></div>)}
+        {d && !acts.length && <p className="small muted">When energy is low, Nia can help you plan one small thing you'd usually enjoy.</p>}</div>
+      <div className="glass"><div className="eyebrow">Thought records</div>
+        {thoughts.map((t) => <div key={t.id} className="jrow"><span className="jd">{t.after != null && t.before > t.after ? "↓" : "·"}</span><div><div>“{t.thought}”</div><div className="small muted">{t.balanced ? `Kinder thought: ${t.balanced}` : t.situation}{t.after != null ? ` · ${t.feeling} ${t.before} → ${t.after}` : ""}</div></div></div>)}
+        {d && !thoughts.length && <p className="small muted">When a harsh thought keeps coming back, Nia can walk through it with you, step by step.</p>}</div>
+      <div className="glass"><div className="eyebrow">Worry time{d?.worryTime ? ` · daily at ${d.worryTime}` : ""}</div>
+        {worries.map((w) => <div key={w.id} className="jrow"><span className="jd">·</span><div className="grow">{w.worry}</div><button className="pill" onClick={async () => { await api(`/api/me/cbt/${w.id}`, { resolved: true }); load(); }}>Let go</button></div>)}
+        {d && !worries.length && <p className="small muted">{d?.worryTime ? "No worries parked. Nice." : "Nia can set a daily 15-minute worry slot and park worries there for you."}</p>}</div>
+      <Link className="btn s span" to="/call"><Ic.mic />Do one with Nia</Link>
+    </div><Dock on="plan" /></Phone>;
+}

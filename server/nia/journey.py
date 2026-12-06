@@ -96,6 +96,9 @@ def playbook(uid: str) -> dict:
     better = sum(1 for f in feels if f == "better")
     if better:
         worked.append({"title": "Talking it through", "why": f"You felt “better” after {better} of {len(feels)} conversations"})
+    for act in sorted([x for x in store.list_docs(f"users/{uid}/cbt", 200) if x.get("kind") == "activity" and x.get("done")],
+                      key=lambda x: -x.get("at", 0))[:3]:  # behavioural activation they actually did
+        worked.append({"title": act.get("activity", "Planned activity"), "why": f"You did it{': ' + act['felt'] if act.get('felt') else ''}"})
     for item in hidden:
         if item in lib:
             skipped.append({"title": lib[item]["title"], "why": "You said it wasn't for you, so Nia stopped suggesting it"})

@@ -40,7 +40,8 @@ export function Finish() {
 export function Consent() {
   const nav = useNavigate(); const [lang, setLang] = useState("mixed"); const [tone, setTone] = useState(true); const [phone, setPhone] = useState("");
   const [research, setResearch] = useState(false); const [canResearch, setCanResearch] = useState(false);
-  useEffect(() => { config().then((c: any) => setCanResearch(!!c.voiceResearch)).catch(() => {}); }, []);
+  const [keep, setKeep] = useState(false); const [canKeep, setCanKeep] = useState(false); const [age, setAge] = useState(""); const [gender, setGender] = useState("");
+  useEffect(() => { config().then((c: any) => { setCanResearch(!!c.voiceResearch); setCanKeep(!!c.keepClips); }).catch(() => {}); }, []);
   const items = [["Nia is an AI companion, not a doctor.", "It listens, suggests short self-help exercises and connects you to real counsellors. It never diagnoses."],
     ["Your employer sees totals only.", "Never your name, your words or your sessions. Groups under 10 people are hidden."],
     ["Your conversations stay with MindSukh.", "Transcripts help Nia remember you. If a counsellor joins, Nia takes notes for them only. You can delete everything any time."],
@@ -56,10 +57,16 @@ export function Consent() {
         <span className="grow small"><b>Let Nia notice how I sound.</b> <span className="muted">If a counsellor joins, they see a few plain words like “tired, speaking slowly”. Your voice recording is never saved, and it is never a score.</span></span></label>
       {canResearch && <label className="glass row" style={{ cursor: "pointer" }}><input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} style={{ width: 24, height: 24 }} />
         <span className="grow small"><b>Help us research voice signals</b> <span className="muted">(optional). A research model listens to your voice in conversations with Nia (onboarding, voice check-ins and calls), in 30-second pieces. The result goes only to your MindSukh counsellor, never to you as a label and never to your employer. Your recording is not saved, and you can switch this off any time in your profile, which deletes the results.</span></span></label>}
+      {canKeep && <label className="glass row" style={{ cursor: "pointer", alignItems: "flex-start" }}><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} style={{ width: 24, height: 24 }} />
+        <span className="grow small"><b>Keep my voice clips for research</b> <span className="muted">(optional, separate from everything above). Short clips of your voice from conversations with Nia are kept securely in India under a code, not your name, for up to 2 years, to build MindSukh's own Hindi and English model. Only our research team can access them. Switch it off any time in your profile and every clip is deleted.</span>
+          {keep && <span className="row wrap" style={{ marginTop: 10, gap: 8 }} onClick={(e) => e.preventDefault()}>
+            <select className="field" style={{ flex: 1, minWidth: 130, minHeight: 44 }} aria-label="Age band (optional)" value={age} onChange={(e) => setAge(e.target.value)}><option value="">Age band (optional)</option>{["18-24", "25-34", "35-44", "45-54", "55+"].map((a) => <option key={a}>{a}</option>)}</select>
+            <select className="field" style={{ flex: 1, minWidth: 130, minHeight: 44 }} aria-label="Gender (optional)" value={gender} onChange={(e) => setGender(e.target.value)}><option value="">Gender (optional)</option>{["Woman", "Man", "Non-binary", "Prefer not to say"].map((a) => <option key={a}>{a}</option>)}</select>
+            <span className="small muted" style={{ width: "100%" }}>Only used to check the model works fairly for everyone.</span></span>}</span></label>}
       <div className="glass" style={{ display: "flex", flexDirection: "column", gap: 8 }}><label className="small" htmlFor="cb"><b>Phone number for an urgent callback</b> <span className="muted">(optional)</span></label>
         <input id="cb" className="field" type="tel" inputMode="tel" autoComplete="tel" placeholder="+91 …" value={phone} onChange={(e) => setPhone(e.target.value)} />
         <span className="small muted">Only used if you're in a crisis conversation that drops, so our crisis team can call you back. Never shared with your employer.</span></div>
     </div>
-    <div className="foot"><button className="btn p" onClick={async () => { await api("/api/consent", { language: lang, voiceTone: tone, phone, voiceResearch: research }); nav("/onboarding"); }}>I understand, continue</button></div>
+    <div className="foot"><button className="btn p" onClick={async () => { await api("/api/consent", { language: lang, voiceTone: tone, phone, voiceResearch: research, keepClips: keep, ageBand: keep ? age : "", gender: keep ? gender : "" }); nav("/onboarding"); }}>I understand, continue</button></div>
   </Phone>;
 }

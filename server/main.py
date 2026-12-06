@@ -12,7 +12,7 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
-from nia import ai, care, config, content, insights, jobs, journey, store, triage, voice_research
+from nia import ai, care, config, content, insights, jobs, journey, research, store, triage, voice_research
 from nia.agent import nia_live, nia_text, nia_text_plain
 
 log = logging.getLogger("mindsukh")
@@ -110,7 +110,8 @@ def web_config() -> dict:
                          "projectId": config.PROJECT, "appId": os.getenv("FIREBASE_APP_ID", "")},
             "allowedDomains": config.ALLOWED_DOMAINS, "demo": config.DEMO_MODE, "offline": config.OFFLINE,
             "demoLibrary": config.DEMO_LIBRARY, "iceServers": _ice_servers(),
-            "voiceResearch": bool(config.VOICE_RESEARCH and config.VOICE_RESEARCH_URL)}
+            "voiceResearch": bool(config.VOICE_RESEARCH and config.VOICE_RESEARCH_URL),
+            "keepClips": bool(config.RESEARCH_BUCKET) or config.OFFLINE}
 
 
 def _ice_servers() -> list:
@@ -153,7 +154,10 @@ async def consent(req: Request) -> dict:
     store.set(f"users/{who['uid']}", {"consent": {"at": store.now(), "language": body.get("language", "mixed"),
                                                    "voiceTone": bool(body.get("voiceTone", True)),
                                                    # separate, optional research opt-in (Kintsugi DAM shadow mode)
-                                                   "voiceResearch": bool(body.get("voiceResearch", False))},
+                                                   "voiceResearch": bool(body.get("voiceResearch", False)),
+                                                   # separate again: KEEP 32 s clips for building MindSukh's own model
+                                                   "keepClips": bool(body.get("keepClips", False)), "keepClipsAt": store.now() if body.get("keepClips") else None,
+                                                   "ageBand": str(body.get("ageBand", ""))[:12], "gender": str(body.get("gender", ""))[:20]},
                                       # optional; only shown to the care team on a crisis or medical alert
                                       "phone": phone if len(phone.lstrip("+")) >= 10 else ""})
     return {"ok": True}
@@ -283,7 +287,7 @@ async def update_profile(req: Request) -> dict:
     for k in ("remember", "reminder"):
         if k in body:
             keep[k] = bool(body[k])
-    if "language" in body or "voiceResearch" in body:
+    if any(k in body for k in ("language", "voiceResearch", "keepClips", "ageBand", "gender")):
         prof = store.get(f"users/{who['uid']}") or {}
         c = {**(prof.get("consent") or {})}
         if "language" in body:
@@ -292,6 +296,13 @@ async def update_profile(req: Request) -> dict:
             c["voiceResearch"] = bool(body["voiceResearch"])
             if not c["voiceResearch"]:
                 voice_research.forget(who["uid"])
+        if "keepClips" in body:  # withdrawing deletes every kept clip
+            c["keepClips"] = bool(body["keepClips"]); c["keepClipsAt"] = store.now() if c["keepClips"] else None
+            if not c["keepClips"]:
+                research.forget_clips(who["uid"])
+        for k in ("ageBand", "gender"):
+            if k in body:
+                c[k] = str(body[k])[:20]
         keep["consent"] = c
     store.set(f"users/{who['uid']}", keep)
     return {"ok": True}
@@ -328,6 +339,12 @@ async def forget_me(req: Request) -> dict:
         body = {}
     if body.get("all"):  # "Delete everything": check-ins, Nia's recap, goals progress, signs and follow-ups too
         n += journey.forget_everything(who["uid"])
+        n += research.forget_clips(who["uid"])
+        for m in store.list_docs(f"users/{who['uid']}/measures", 500):
+            store.delete(f"users/{who['uid']}/measures/{m['id']}"); n += 1
+        for r in store.list_docs("textRatings", 5000):
+            if r.get("uid") == who["uid"]:
+                store.delete(f"textRatings/{r['id']}"); n += 1
     return {"deleted": n}
 
 
@@ -455,6 +472,10 @@ def _person_record(uid: str) -> dict:
         "voice": voice_research.for_person(uid, limit=20),
         "plan": store.get(f"carePlans/{uid}") or {}, "bookings": care.booked(uid),
         "summary": store.get(f"personSummaries/{uid}"),
+        "measures": [{k: m.get(k) for k in ("id", "at", "phqTotal", "gadTotal", "phqBand", "gadBand", "phq9", "route", "language")}
+                     for m in research.measures(uid)[:12]],
+        "heard": research.heard_for(uid, 6),
+        "cbt": sorted(store.list_docs(f"users/{uid}/cbt", 200), key=lambda x: -x.get("at", 0))[:20],
     }
 
 
@@ -697,6 +718,60 @@ def console_followup_step(fid: str, step: str, req: Request) -> dict:
     return {"ok": True}
 
 
+@app.get("/api/me/measures")
+def my_measures(req: Request) -> dict:
+    """Two-weekly PHQ-9 + GAD-7: whether it's due and the questions in their language. Never returns scores."""
+    who = bearer(req); d = research.due(who["uid"])
+    return {**d, "questions": research.questions(d["language"])}
+
+
+@app.post("/api/me/measures")
+async def my_measures_save(req: Request) -> dict:
+    from nia import tools
+    who = bearer(req); body = await req.json()
+    try:
+        r = await asyncio.to_thread(research.save_measure, who["uid"], [int(x) for x in body.get("phq9", [])],
+                                    [int(x) for x in body.get("gad7", [])], str(body.get("language", "en")), tools.ensure_alert)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "route": r["route"], "alertId": r["alertId"]}   # no score goes back to the person
+
+
+@app.post("/api/me/measures/snooze")
+def my_measures_snooze(req: Request) -> dict:
+    research.snooze(bearer(req)["uid"]); return {"ok": True}
+
+
+@app.get("/api/me/cbt")
+def my_cbt(req: Request) -> dict:
+    """My exercises: thought records, planned activities and parked worries, newest first."""
+    who = bearer(req)
+    items = sorted(store.list_docs(f"users/{who['uid']}/cbt", 200), key=lambda x: -x.get("at", 0))
+    return {"items": items[:30], "worryTime": (store.get(f"users/{who['uid']}") or {}).get("worryTime", "")}
+
+
+@app.post("/api/me/cbt/{cid}")
+async def my_cbt_update(cid: str, req: Request) -> dict:
+    who = bearer(req); body = await req.json()
+    item = store.get(f"users/{who['uid']}/cbt/{cid}")
+    if not item:
+        raise HTTPException(404, "Not found")
+    upd = {}
+    if item.get("kind") == "activity" and "done" in body:
+        upd = {"done": bool(body["done"]), "felt": str(body.get("felt", ""))[:120], "reviewedAt": store.now()}
+    if item.get("kind") == "worry" and body.get("resolved"):
+        upd = {"parked": False, "resolvedAt": store.now()}
+    store.set(f"users/{who['uid']}/cbt/{cid}", upd)
+    return {"ok": True}
+
+
+@app.get("/api/console/research")
+def console_research(req: Request) -> dict:
+    """Research tab: how many paired samples we have and how voice and words agree with the questionnaires."""
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    return research.metrics()
+
+
 @app.get("/api/hr/patterns")
 def hr_patterns(req: Request) -> dict:
     """Weekly stress by team. Team-weeks with fewer than MIN_GROUP people are never shown."""
@@ -756,6 +831,9 @@ async def chat(req: Request) -> dict:
     if not reply.strip():
         reply = FALLBACK.get(t["route"], FALLBACK["support"])
     bg(store.add, f"sessions/{sid}/lines", {"role": "nia", "text": reply, "at": store.now()})
+    n_user = int(body.get("turn") or 0)
+    if n_user and n_user % 6 == 0:  # typed chats have no "end": refresh what Nia heard every sixth message
+        bg(research.rate_transcript, uid, sid, "chat")
     aid = (await asyncio.to_thread(store.get, f"sessions/{sid}") or {}).get("alertId")
     return {"session_id": sid, "reply": reply.strip(), "route": t["route"], "alertId": aid}
 
@@ -774,6 +852,9 @@ def _state(uid: str, mode: str, fresh: bool = False) -> dict:
             "qotd": f"{qotd}: {content.QUESTIONS[qotd]}" if qotd else "none",
             # returning people get follow-up questions, never the Day-0 onboarding again
             "returning": bool(answered), "last_time": last or "none",
+            "activity": next((f"{a.get('activity')} ({a.get('when')})" for a in sorted(store.list_docs(f"users/{uid}/cbt", 200), key=lambda a: -a.get("at", 0))
+                              if a.get("kind") == "activity" and a.get("done") is None), "none"),
+            "worry_time": prof.get("worryTime") or "not set",
             "answered": "; ".join(f"{q} ({a.get('summary', '')})" for q, a in answered.items()) or "none",
             "remaining": "; ".join(f"{q} {content.QUESTIONS.get(q, '')}" for q in content.DAY0 if q not in answered)
                          or (f"{qotd} {content.QUESTIONS[qotd]}" if qotd else "nothing; just ask how they're doing")}
@@ -820,7 +901,7 @@ def _ensure_alert(uid: str, sid: str, t: dict) -> str:
 
 
 @app.websocket("/ws/nia")
-async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str = "", fresh: str = "") -> None:
+async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str = "", fresh: str = "", dev: str = "") -> None:
     await ws.accept()
     try:
         who = verify(token)
@@ -838,7 +919,9 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                           "joined": False, "end": False, "pcm": bytearray(), "tones": 0,
                           "speaking": False, "pending": [], "crisis_team": False, "rpcm": bytearray(), "rclips": 0}
     tone_ok = config.VOICE_TONE and (store.get(f"users/{uid}") or {}).get("consent", {}).get("voiceTone", True)
-    research_ok = voice_research.enabled_for(uid)  # Kintsugi DAM shadow mode: opted-in people only, every voice mode
+    score_ok = voice_research.enabled_for(uid)     # Kintsugi DAM shadow mode: opted-in people only, every voice mode
+    keep_ok = await asyncio.to_thread(research.keep_clips, uid)  # separate opt-in: keep the clip itself for our own model
+    research_ok = score_ok or keep_ok
 
     async def analyse_tone(clip: bytes) -> None:
         """Gemini Flash reads HOW the person sounds from ~25 s of audio. In memory only; raw audio is never stored.
@@ -857,10 +940,12 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
 
     async def research_clip(clip: bytes, idx: int) -> None:
         """Shadow mode: score in the private service, keep only the result, for counsellors. Never touches the call."""
-        res = await asyncio.to_thread(voice_research.score, clip)
+        res = await asyncio.to_thread(voice_research.score, clip) if score_ok else None
         if res:
             lang = ((store.get(f"users/{uid}") or {}).get("consent") or {}).get("language", "mixed")
             await asyncio.to_thread(voice_research.save, uid, sid, res, lang, mode, idx)
+        if keep_ok:
+            await asyncio.to_thread(research.store_clip, uid, sid, mode, idx, clip, res, dev)
 
     async def send(obj: dict) -> None:
         async with send_lock:
@@ -1086,8 +1171,13 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                                         "sessions": list(dict.fromkeys((back.get("sessions") or [back.get("sessionId")]) + [sid]))})
         await send({"type": "route", "route": st["route"], "reason": "came back"})
         watch_alert(resume)
-        inject(f"[SYSTEM] {_state(uid, mode)['name']} has come back after leaving a {st['route']} conversation earlier. "
-               "Welcome them back gently in one line, say a counsellor is being asked to join again, and stay with them.")
+        if back.get("by") == "phq9":
+            inject(f"[SYSTEM] {_state(uid, mode)['name']} just answered the two-weekly questionnaire and said they have had "
+                   "thoughts of being better off dead or of hurting themselves. Thank them gently for being honest, say a "
+                   "counsellor is being asked to join now and you'll stay with them, then ask calmly if they are safe right now.")
+        else:
+            inject(f"[SYSTEM] {_state(uid, mode)['name']} has come back after leaving a {st['route']} conversation earlier. "
+                   "Welcome them back gently in one line, say a counsellor is being asked to join again, and stay with them.")
     else:
         inject(f"[SYSTEM] The session has started in {mode} mode. Greet {_state(uid, mode)['name']} warmly and begin.")
     tasks = [asyncio.create_task(downstream()), asyncio.create_task(upstream())]
@@ -1110,6 +1200,8 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             _BG.add(t); t.add_done_callback(_BG.discard)  # hold a reference so it finishes after the socket closes
         st["pcm"] = bytearray(); st["rpcm"] = bytearray(); st["end"] = True
         store.set(f"sessions/{sid}", {"endedAt": store.now()})
+        t2 = asyncio.get_running_loop().create_task(asyncio.to_thread(research.rate_transcript, uid, sid, mode))  # what Nia heard (clinicians only)
+        _BG.add(t2); t2.add_done_callback(_BG.discard)
         if mode == "call" and st["route"] == "support":  # Nia's one-line recap for next time (only if they keep "Nia remembers" on)
             t = asyncio.get_running_loop().create_task(asyncio.to_thread(_write_recap, uid, sid))
             _BG.add(t); t.add_done_callback(_BG.discard)

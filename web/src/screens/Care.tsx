@@ -109,7 +109,7 @@ export function Plan() {
       </div>
       {nx !== undefined && (nx ? <Link className="glass row span" to="/session" style={{ textDecoration: "none" }}><span className="av" style={{ width: 44, height: 44, borderRadius: 12, background: "rgba(251,246,240,.1)" }}><Ic.phone /></span><div className="grow"><b style={{ fontWeight: 500 }}>Next session with {nx.counsellor.split(" ")[0]}</b><div className="small muted">{nx.when}</div></div><Ic.send /></Link>
         : <Link className="glass row span" to="/match" style={{ textDecoration: "none" }}><div className="grow"><b style={{ fontWeight: 500 }}>Talk to a counsellor</b><div className="small muted">Matched to you · covered by your plan</div></div><Ic.send /></Link>)}
-      {[["/progress", "Your progress", "30 days, in your own check-ins"], ["/playbook", "What helps me", "Your playbook and rough-week plan"], ["/support", "Your support", "How much support you have, step by step"]].map(([to, t, d]) =>
+      {[["/exercises", "My exercises", "Thought records, small plans and worry time"], ["/progress", "Your progress", "30 days, in your own check-ins"], ["/playbook", "What helps me", "Your playbook and rough-week plan"], ["/support", "Your support", "How much support you have, step by step"]].map(([to, t, d]) =>
         <Link key={to} className="glass row" to={to} style={{ textDecoration: "none" }}><div className="grow"><b style={{ fontWeight: 500 }}>{t}</b><div className="small muted">{d}</div></div><Ic.send /></Link>)}
     </div><Dock on="plan" /></Phone>;
 }
@@ -139,8 +139,8 @@ export function Goals() {
 export function Profile() {
   const nav = useNavigate(); const [u, setU] = useState<any>(null); const [r, setR] = useState<any>(null); const [edit, setEdit] = useState(false);
   const [tn, setTn] = useState(""); const [tp, setTp] = useState(""); const [msg, setMsg] = useState("");
-  const [canResearch, setCanResearch] = useState(false);
-  useEffect(() => { config().then((c: any) => setCanResearch(!!c.voiceResearch)).catch(() => {}); }, []);
+  const [canResearch, setCanResearch] = useState(false); const [canKeep, setCanKeep] = useState(false);
+  useEffect(() => { config().then((c: any) => { setCanResearch(!!c.voiceResearch); setCanKeep(!!c.keepClips); }).catch(() => {}); }, []);
   useEffect(() => { me().then((x: any) => { setU(x); setTn(x?.trustedName || ""); setTp(x?.trustedPhone || ""); }); api("/api/recommend").then(setR); }, []);
   const save = async (body: any) => { await api("/api/profile", body, "PUT"); setU((x: any) => ({ ...x, ...body, consent: body.language ? { ...x.consent, language: body.language } : x.consent })); };
   const toggle = (k: string, def = true) => { const v = !(u?.[k] ?? def); save({ [k]: v }); };
@@ -160,6 +160,7 @@ export function Profile() {
         <Row label="Nia remembers past calls" value={<Sw on={u?.remember ?? true} />} onClick={() => toggle("remember")} />
         <Row label="Evening check-in reminder" value={<Sw on={u?.reminder ?? true} />} onClick={() => toggle("reminder")} />
         {canResearch && <Row label="Voice research (optional)" value={<Sw on={!!u?.consent?.voiceResearch} />} onClick={async () => { const v = !u?.consent?.voiceResearch; if (!v && !confirm("Switch off voice research? Every research result kept so far will be deleted.")) return; await api("/api/profile", { voiceResearch: v }, "PUT"); setU((x: any) => ({ ...x, consent: { ...(x?.consent || {}), voiceResearch: v } })); }} />}
+        {canKeep && <Row label="Keep my voice clips for research" value={<Sw on={!!u?.consent?.keepClips} />} onClick={async () => { const v = !u?.consent?.keepClips; if (!v && !confirm("Stop keeping voice clips? Every clip kept so far will be deleted.")) return; await api("/api/profile", { keepClips: v }, "PUT"); setU((x: any) => ({ ...x, consent: { ...(x?.consent || {}), keepClips: v } })); }} />}
       </div>
       <div className="glass" style={{ paddingTop: 6 }}>
         <Row label="What MindSukh keeps" value="See and control ›" onClick={() => nav("/record")} />

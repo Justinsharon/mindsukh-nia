@@ -34,6 +34,13 @@ that's fine and carry on. (2) If they say yes, call session_options, then say wh
 psychologist who works a lot with sleep and work stress, and speaks Hinglish") and read the times. (3) Ask which time suits
 them. (4) Only when they pick one, call book_session with that time and their words, then confirm it back.
 Never pick a time for them and never book in the same breath as offering.
+CBT EXERCISES (with consent, one step per turn, in their words, never as a lecture):
+- Thought record when a harsh or stuck thought keeps coming up: situation → the thought → feeling and how strong 0-100 →
+  evidence for → evidence against → a kinder, more balanced thought → how strong the feeling is now. Then save_thought_record.
+- Behavioural activation when energy or mood is low: help them pick ONE small thing they'd usually enjoy or value, and
+  when; then plan_activity. If PLANNED ACTIVITY below is set, ask how it went (once) and call review_activity.
+- Worry time when worries spill over the day: agree a daily 15-minute slot (set_worry_time); when a worry comes up
+  outside it, offer to park it (park_worry) and bring them back to now.
 MEMORY: never re-ask something the person already told you (in this call or listed below). If it answers a question you
 were going to ask, confirm it in one line instead ("You said sleep's been under four hours. Still true?").
 """
@@ -79,6 +86,7 @@ def instruction(ctx: ReadonlyContext) -> str:
     areas = ", ".join(content.AREA_NAMES.get(a, a) for a in s.get("focus_areas", [])) or "not set yet"
     memory = (f"\nPERSON: {s.get('name', 'there')}. Focus areas: {areas}. "
               f"Care plan goals: {s.get('goals', 'none yet')}. Question of the day id: {s.get('qotd', 'none')}.\n"
+              f"PLANNED ACTIVITY: {s.get('activity', 'none')}. WORRY TIME: {s.get('worry_time', 'not set')}.\n"
               f"LAST TIME (their previous call, kept only because they left 'Nia remembers' on): {s.get('last_time', 'none')}\n")
     if mode == "onboarding" and s.get("returning"):
         mode = "followup"

@@ -199,5 +199,58 @@ def lookup_guidance(topic: str) -> dict:
     return {"results": results, "engine": engine}
 
 
+# ---------------------------------------------------------------- CBT exercises Nia runs with the person (plan item 7)
+def _cbt(uid: str, kind: str, data: dict) -> str:
+    return store.add(f"users/{uid}/cbt", {"kind": kind, "at": store.now(), "via": "nia", **data})
+
+
+def save_thought_record(situation: str, thought: str, feeling: str, feeling_before: int, evidence_for: str = "",
+                        evidence_against: str = "", balanced_thought: str = "", feeling_after: int = 0,
+                        tool_context: ToolContext = None) -> dict:
+    """Save a CBT thought record you just worked through WITH the person, one step at a time and in their words:
+    the situation, the automatic thought, the feeling and how strong (0-100), evidence for and against the thought,
+    a more balanced thought, then the feeling again (0-100). Only call once they have done the steps; ask, don't fill in.
+    """
+    rid = _cbt(tool_context.user_id, "thought", {"situation": situation[:300], "thought": thought[:300], "feeling": feeling[:60],
+               "before": max(0, min(100, int(feeling_before or 0))), "for": evidence_for[:300], "against": evidence_against[:300],
+               "balanced": balanced_thought[:300], "after": max(0, min(100, int(feeling_after or 0))) or None})
+    drop = (feeling_before or 0) - (feeling_after or 0)
+    return {"saved": rid, "say": f"Feeling went from {feeling_before} to {feeling_after}." if feeling_after else "Saved.",
+            "note": "It's on their Plan under My exercises." + (" Notice the drop with them." if drop >= 10 else "")}
+
+
+def plan_activity(activity: str, when: str, expected_mood: str = "", tool_context: ToolContext = None) -> dict:
+    """Behavioural activation: plan ONE small, doable activity the person chose (e.g. 'call my sister', '10-minute walk'),
+    when they'll do it, and how they expect to feel. The next check-in asks how it went."""
+    rid = _cbt(tool_context.user_id, "activity", {"activity": activity[:120], "when": when[:60], "expected": expected_mood[:60],
+                                                   "done": None})
+    return {"saved": rid, "note": "Their next check-in will ask how it went."}
+
+
+def review_activity(done: str, how_it_felt: str = "", tool_context: ToolContext = None) -> dict:
+    """Record how the person's last planned activity went. done: yes | no. how_it_felt: their words."""
+    uid = tool_context.user_id
+    acts = sorted([a for a in store.list_docs(f"users/{uid}/cbt", 200) if a.get("kind") == "activity" and a.get("done") is None],
+                  key=lambda a: -a.get("at", 0))
+    if not acts:
+        return {"saved": False, "note": "No planned activity to review."}
+    store.set(f"users/{uid}/cbt/{acts[0]['id']}", {"done": done == "yes", "felt": how_it_felt[:120], "reviewedAt": store.now()})
+    return {"saved": True, "activity": acts[0].get("activity")}
+
+
+def set_worry_time(time_of_day: str, tool_context: ToolContext = None) -> dict:
+    """Worry time: a daily 15-minute slot the person chose (e.g. '6:30 PM'). Outside it, worries get parked for later."""
+    store.set(f"users/{tool_context.user_id}", {"worryTime": time_of_day[:20]})
+    return {"saved": True, "note": "Offer to park worries for that slot when they come up."}
+
+
+def park_worry(worry: str, tool_context: ToolContext = None) -> dict:
+    """Park one worry for the person's worry time, in their words. Then gently bring them back to now."""
+    rid = _cbt(tool_context.user_id, "worry", {"worry": worry[:200], "parked": True})
+    wt = (store.get(f"users/{tool_context.user_id}") or {}).get("worryTime")
+    return {"saved": rid, "worry_time": wt or "not set: offer to set one"}
+
+
 TOOLS = [record_onboarding_answer, log_checkin, start_handoff, end_call, recommend_content,
-         save_next_step, session_options, book_session, lookup_guidance]
+         save_next_step, session_options, book_session, lookup_guidance,
+         save_thought_record, plan_activity, review_activity, set_worry_time, park_worry]

@@ -12,7 +12,7 @@ function useEvery<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
 
 export function Banner({ who, on }: { who: "Care" | "HR" | "Crisis"; on: string }) {
   const nav = useNavigate();
-  const links = who === "Care" ? [["Alerts", "/console"], ["People", "/console/people"], ["Early signs", "/console/signs"], ["Sessions & notes", "/console/notes"], ["Outcomes", "/console/outcomes"]]
+  const links = who === "Care" ? [["Alerts", "/console"], ["People", "/console/people"], ["Early signs", "/console/signs"], ["Sessions & notes", "/console/notes"], ["Outcomes", "/console/outcomes"], ["Research", "/console/research"]]
     : who === "Crisis" ? [["Standby", "/crisis"]] : [["Overview", "/hr"], ["Business impact", "/hr/impact"], ["Patterns", "/hr/patterns"]];
   return <><div className="dbg" aria-hidden="true"><img src={A(who === "HR" ? "ph_sky.webp" : "ph_ridge.webp")} alt="" /></div>
     <div className="dban"><nav aria-label={who}>
@@ -347,8 +347,17 @@ export function Person() {
           <table className="t"><tbody>{d.safety.map((e: any) => <tr key={e.id}><td>{when(e.at)}</td><td><b>{e.route}</b> · {e.by === "phrase" ? "keyword" : e.by === "model+phrase" ? "keyword + Gemini" : e.by}<div style={{ fontSize: 13, color: "var(--muted)" }}>“{e.quote}”{e.phrase ? ` · matched “${e.phrase}”` : ""}</div></td><td>{MODE[e.mode] || e.mode}</td></tr>)}
             {!d.safety.length && <tr><td>No safety flags.</td></tr>}</tbody></table></div>
         {d.voice && <VoiceResearch v={d.voice} />}
+        <Heard d={d} />
       </section>
       <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {d.measures?.length > 0 && <div className="panel"><div className="k">Questionnaires · PHQ-9 and GAD-7 every two weeks</div><table className="t"><tbody>
+          <tr><td><b>Date</b></td><td><b>PHQ-9</b></td><td><b>GAD-7</b></td><td><b>Question 9</b></td></tr>
+          {d.measures.map((m: any) => <tr key={m.id}><td>{when(m.at).split(",")[0]}</td><td><b>{m.phqTotal}</b> · {m.phqBand}</td><td><b>{m.gadTotal}</b> · {m.gadBand}</td><td style={{ color: m.phq9?.[8] ? "#F6B3A6" : undefined }}>{["Not at all", "Several days", "Half the days +", "Nearly every day"][m.phq9?.[8] ?? 0]}{m.route ? ` · ${m.route} alert` : ""}</td></tr>)}</tbody></table>
+          <div className="small muted" style={{ marginTop: 6 }}>Self-report. Not shown to the person as a score. Hindi wording is a draft pending clinical sign-off.</div></div>}
+        {d.cbt?.length > 0 && <div className="panel"><div className="k">Exercises with Nia</div>{d.cbt.slice(0, 8).map((x: any) => <div key={x.id} className="line" style={{ borderTop: "1px solid var(--line)" }}>
+          {x.kind === "thought" ? <>Thought record · “{x.thought}” → {x.balanced || "…"} <span className="muted">· {x.feeling} {x.before}{x.after != null ? ` → ${x.after}` : ""}</span></>
+            : x.kind === "activity" ? <>Activity · {x.activity} <span className="muted">· {x.done == null ? x.when : x.done ? `done${x.felt ? `, ${x.felt}` : ""}` : "didn't happen"}</span></>
+            : <>Parked worry · {x.worry}</>}</div>)}</div>}
         <div className="panel"><div className="k">Check-ins · last 30 days</div><table className="t"><tbody>
           <tr><td><b>Day</b></td><td><b>Mood</b></td><td><b>Stress</b></td><td><b>Sleep</b></td><td><b>Goal</b></td></tr>
           {d.checkins.map((x: any) => <tr key={x.day}><td>{x.day}</td><td>{MOODC[x.mood] || "—"}</td><td>{x.stress ?? "—"}</td><td>{SLEEPC[x.sleep] || "—"}</td><td>{x.goalDone || "—"}</td></tr>)}
@@ -437,4 +446,42 @@ export function Patterns() {
       <aside className="panel ink" style={{ flex: "1 1 320px" }}><div className="k">Things HR can change</div>{(d?.levers || []).map((l: string, i: number) => <div key={l} className="fx"><span className="dot">{i + 1}</span>{l}</div>)}
         <p className="small" style={{ opacity: 0.8, margin: "10px 0 0" }}>From team aggregates only. Ask the HR agent on Overview to plan any of these, then watch the effect in Business impact.</p></aside>
     </div></main></div>;
+}
+
+
+const PHQ_ITEMS = ["Interest", "Low mood", "Sleep", "Energy", "Appetite", "Self-worth", "Concentration", "Slowed / restless", "Death or self-harm"];
+const GAD_ITEMS = ["Nervous", "Can't stop worrying", "Worry about many things", "Trouble relaxing", "Restless", "Irritable", "Afraid"];
+/** What Nia heard: Gemini's reading of PHQ-9 / GAD-7 symptoms from the person's own words, beside voice and questionnaire. */
+function Heard({ d }: { d: any }) {
+  const h = d.heard?.[0]; const m = d.measures?.[0]; const v = d.voice;
+  if (!h && !m && !v) return null;
+  const items = (xs: any[], names: string[]) => xs.map((x, i) => x.score >= 0 && <tr key={names[i]}><td>{names[i]}</td><td><b>{x.score}</b></td><td className="small muted">{x.evidence ? `“${x.evidence}”` : ""}</td></tr>);
+  return <div className="panel"><div className="k">What Nia heard · voice · questionnaire</div>
+    <table className="t" style={{ marginTop: 8 }}><tbody>
+      <tr><td><b>Source</b></td><td><b>Depression</b></td><td><b>Anxiety</b></td></tr>
+      {h && <tr><td>Words · {MODE[h.mode] || h.mode} {when(h.at).split(",")[0]}</td><td>{h.phqHeard} from {h.phqItems} of 9 symptoms</td><td>{h.gadHeard} from {h.gadItems} of 7</td></tr>}
+      {v && <tr><td>Voice · Kintsugi DAM</td><td>{band(v.depression)}</td><td>{band(v.anxiety)}</td></tr>}
+      {m && <tr><td>Questionnaire · {when(m.at).split(",")[0]}</td><td>PHQ-9 {m.phqTotal} · {m.phqBand}</td><td>GAD-7 {m.gadTotal} · {m.gadBand}</td></tr>}</tbody></table>
+    {h && <details style={{ marginTop: 10 }}><summary style={{ cursor: "pointer" }} className="small">Symptoms Nia heard, with their words</summary><table className="t"><tbody>{items(h.phq9, PHQ_ITEMS)}{items(h.gad7, GAD_ITEMS)}</tbody></table></details>}
+    <div className="small muted" style={{ marginTop: 8 }}>Words and voice are research signals for your judgement, never a diagnosis, and never shown to the person.</div></div>;
+}
+
+/** Research tab: how many paired samples MindSukh has for its own model, and how voice and words agree with the questionnaires. */
+export function Research() {
+  const [d, err] = useEvery(() => api("/api/console/research"), 60000);
+  const pct = (x?: number | null) => (x == null ? "–" : `${Math.round(x * 100)}%`);
+  const Row = ({ label, b }: { label: string; b: any }) => <tr><td>{label}</td>{["voiceDepression", "voiceAnxiety", "wordsDepression"].map((k) => <td key={k}>{b?.[k]?.n ? <>{pct(b[k].sensitivity)} / {pct(b[k].specificity)} <span className="muted small">· n {b[k].n}</span></> : <span className="muted">–</span>}</td>)}</tr>;
+  return <div className="desk"><Banner who="Care" on="Research" /><main className="dmain">
+    <div className="eyebrow" style={{ color: "var(--peach)", letterSpacing: ".01em", textTransform: "none", fontSize: 14 }}>Research · MindSukh's own voice + words model</div>
+    <h1 className="serif" style={{ margin: "6px 0 20px" }}>Building it <em>honestly</em>, one consented clip at a time.</h1>
+    {err && <div className="err">{err}</div>}
+    <div className="stats">{[["Paired samples", d?.pairs, `target ${d?.target?.pairs ?? 3000}`], ["People in pairs", d?.people, `target ${d?.target?.people ?? 1000}`], ["Clips kept", d?.clips, `${d?.keepingClips ?? 0} people opted in`], ["Questionnaires", d?.questionnaires, "PHQ-9 + GAD-7"]].map(([k, v, s]) =>
+      <div key={k as string} className="panel"><div className="k">{k}</div><div className="big">{v ?? "–"}</div><div className="small" style={{ color: "#CFE6D4", marginTop: 6 }}>{s}</div></div>)}</div>
+    <section className="panel" style={{ marginTop: 16 }}><div className="k">Agreement with the questionnaire at the clinical cut-off (PHQ-9 ≥ 10, GAD-7 ≥ 10) · sensitivity / specificity</div>
+      <table className="t" style={{ marginTop: 8 }}><tbody><tr><td><b>Group</b></td><td><b>Voice · depression</b></td><td><b>Voice · anxiety</b></td><td><b>Words · depression</b></td></tr>
+        <Row label="Everyone" b={d?.overall} />
+        {Object.entries(d?.groups || {}).flatMap(([g, vals]: [string, any]) => Object.entries(vals).map(([v, b]) => <Row key={g + v} label={`${{ language: "Language", gender: "Gender", ageBand: "Age" }[g as "language"]} · ${v}`} b={b} />))}
+      </tbody></table>
+      <p className="small muted" style={{ marginTop: 10 }}>A clip and a questionnaire are paired when they're within 3 days of each other. Small groups swing a lot: read nothing into n under 30. Raw pairs go to BigQuery (voice_pairs) every night for training.</p></section>
+  </main></div>;
 }

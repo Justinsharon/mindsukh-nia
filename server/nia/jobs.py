@@ -56,6 +56,17 @@ def nightly() -> dict:
                          "stress": c.get("stress") if isinstance(c.get("stress"), (int, float)) else None,
                          "sleep": c.get("sleep"), "via": c.get("via")})
     loaded = _to_bigquery(rows, alerts)
+    from . import research  # paired voice clips + questionnaires (research opt-in only) → BigQuery voice_pairs
+    pairs = research.pairs()
+    store.set("research/summary", research.metrics(), merge=False)
+    if pairs and not config.OFFLINE:
+        try:
+            from google.cloud import bigquery
+            bq = bigquery.Client(project=config.PROJECT or None)
+            bq.load_table_from_json(pairs, f"{bq.project}.{config.BQ_DATASET}.voice_pairs",
+                                    job_config=bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE", autodetect=True)).result()
+        except Exception as e:  # noqa: BLE001
+            log.error("voice_pairs load failed: %r", e)
 
     people = len(users)
     teams = []

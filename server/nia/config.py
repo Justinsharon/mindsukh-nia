@@ -33,4 +33,5 @@ ICE_SERVERS = os.getenv("ICE_SERVERS", "")              # JSON list of extra Web
 CHAT_THINKING = os.getenv("CHAT_THINKING", "low")        # thinking level for typed chat: minimal | low | medium | high | "" (model default)
 FAST_THINKING = os.getenv("FAST_THINKING", "minimal")    # triage, context cards, rankings: short structured answers
 VOICE_RESEARCH = os.getenv("VOICE_RESEARCH", "false").lower() == "true"   # Kintsugi DAM shadow mode (needs consent too)
+RESEARCH_BUCKET = os.getenv("RESEARCH_BUCKET", "")                         # kept voice clips (separate opt-in), asia-south1
 VOICE_RESEARCH_URL = os.getenv("VOICE_RESEARCH_URL", "")                   # https://mindsukh-voice-…run.app (IAM-protected)

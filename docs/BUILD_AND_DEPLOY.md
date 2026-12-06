@@ -235,3 +235,18 @@ Suggested cut (≈100 s): sign-in (5 s) → Nia voice in Hinglish (25 s) → "ta
 3. Add `VOICE_RESEARCH` and `VOICE_RESEARCH_URL` to `server/.env` so a later `scripts/deploy.sh` keeps them.
 
 Results are visible only to counsellors in the alert view; switching research off in Profile, or "forget me", deletes them.
+
+## Research groundwork (own voice + words model)
+
+- **Keep voice clips** (separate opt-in on consent and in Profile): run `scripts/setup_research.sh` once. It creates a private
+  `asia-south1` bucket with 2-year automatic deletion and sets `RESEARCH_BUCKET`. Add `RESEARCH_BUCKET=…` to `server/.env`.
+  Each clip is stored under a pseudonymous id with language mix, device, background noise and optional age band / gender.
+- **PHQ-9 + GAD-7 every 14 days** (tap only, English / Hindi; Hindi wording is a draft for clinical sign-off). Scores go
+  to the counsellor, never back to the person. PHQ-9 question 9: "Several days" → counsellor alert today; more → crisis
+  route now. Total ≥ 20 → counsellor alert. Thresholds live in `server/nia/research.py` (`SAFETY`).
+- **What Nia heard**: after every voice conversation (and every sixth chat message) Gemini rates PHQ-9 / GAD-7 symptoms
+  from the person's own words, with quotes. Counsellors only.
+- **Research tab** (`/console/research`): paired clips + questionnaires (±3 days) and agreement at the clinical cut-off by
+  language, gender and age band. The nightly job loads the pairs into BigQuery `voice_pairs`.
+- **Quality evals**: `cd server && python evals/quality/run_quality.py` before a release (exit 1 = don't ship).
+  Add your 100–200 conversations to `evals/quality/cases.jsonl`; the rubric is `evals/quality/rubric.md`.

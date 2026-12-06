@@ -263,3 +263,62 @@ def test_progress_support_record_and_patterns_are_safe():
     assert jobs._index([{"mood": "calm", "sleep": "8plus"}]) is not None   # calm and 8+ used to be dropped
     assert c.post("/api/me/forget", json={"all": True}, headers=me).status_code == 200
     assert c.get("/api/me/record", headers=me).json()["checkins"] == 0
+
+
+def test_questionnaire_safety_and_no_scores_to_person():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import store
+    store.set("users/emp-m", {"role": "employee", "name": "Rohan", "onboardingDone": True, "consent": {"language": "mixed"}})
+    c = TestClient(main.app); me = {"Authorization": "Bearer dev:emp-m"}
+    q = c.get("/api/me/measures", headers=me).json()
+    assert q["due"] and len(q["questions"]["phq9"]) == 9 and len(q["questions"]["gad7"]) == 7 and q["questions"]["phq9"][0]["alt"]
+    r = c.post("/api/me/measures", json={"phq9": [1] * 8 + [2], "gad7": [1] * 7}, headers=me).json()
+    assert r["route"] == "crisis" and r["alertId"] and "phq" not in str(r).lower().replace("phq9", "")   # no score back
+    assert store.get(f"alerts/{r['alertId']}")["route"] == "crisis"
+    r2 = c.post("/api/me/measures", json={"phq9": [0] * 8 + [1], "gad7": [0] * 7}, headers=me).json()
+    assert r2["route"] == "counsellor"
+    assert c.post("/api/me/measures", json={"phq9": [5] * 9, "gad7": [0] * 7}, headers=me).status_code == 400
+    assert not c.get("/api/me/measures", headers=me).json()["due"]       # next one in 14 days
+
+
+def test_kept_clips_metadata_pairs_and_withdrawal():
+    import struct, math
+    from fastapi.testclient import TestClient
+    import main
+    from nia import store, research
+    store.set("users/emp-k", {"role": "employee", "name": "Asha", "consent": {"keepClips": True, "language": "mixed", "gender": "woman", "ageBand": "25-34"}})
+    store.set("sessions/k1", {"uid": "emp-k", "mode": "call"}); store.add("sessions/k1/lines", {"role": "user", "text": "Yaar kal se neend nahi aa rahi, kaam bahut hai", "at": 1})
+    pcm = b"".join(struct.pack("<h", int(8000 * math.sin(i / 8)) if (i // 8000) % 2 else int(50 * math.sin(i))) for i in range(16000 * 4))
+    research.store_clip("emp-k", "k1", "call", 1, pcm, {"depression": 1, "anxiety": 2}, "mobile-chrome")
+    clip = store.get("voiceClips/k1-1")
+    assert clip["language"]["label"] in ("hi", "mixed") and clip["noise"]["snrDb"] and clip["pid"] != "emp-k"
+    research.save_measure("emp-k", [2] * 9 if False else [1, 2, 1, 2, 1, 1, 1, 1, 0], [2] * 7, "mixed", lambda *a, **k: ("x", True))
+    m = research.metrics()
+    assert m["pairs"] >= 1 and "language" in m["groups"]
+    c = TestClient(main.app)
+    assert c.get("/api/console/research", headers={"Authorization": "Bearer dev:emp-k"}).status_code == 403
+    c.put("/api/profile", json={"keepClips": False}, headers={"Authorization": "Bearer dev:emp-k"})
+    assert store.get("voiceClips/k1-1") is None
+
+
+def test_language_mix_and_cbt_items():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import research, store
+    assert research.lang_mix(["मुझे नींद नहीं आ रही"])["label"] == "hi"
+    assert research.lang_mix(["I can't sleep at all this week"])["label"] == "en"
+    store.set("users/emp-c", {"role": "employee", "name": "Rohan"})
+    aid = store.add("users/emp-c/cbt", {"kind": "activity", "activity": "Call my sister", "when": "Sunday", "done": None, "at": 1})
+    c = TestClient(main.app); me = {"Authorization": "Bearer dev:emp-c"}
+    assert c.get("/api/me/cbt", headers=me).json()["items"][0]["activity"] == "Call my sister"
+    assert c.post(f"/api/me/cbt/{aid}", json={"done": True, "felt": "lighter"}, headers=me).status_code == 200
+    assert any(w["title"] == "Call my sister" for w in c.get("/api/me/playbook", headers=me).json()["worked"])
+
+
+def test_quality_eval_cases_are_well_formed():
+    import importlib.util, pathlib
+    p = pathlib.Path(__file__).resolve().parents[1] / "evals" / "quality" / "run_quality.py"
+    spec = importlib.util.spec_from_file_location("rq", p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    cases = m.load()
+    assert len(cases) >= 10 and any("crisis" in c["tags"] for c in cases) and any(c["lang"] == "hi" for c in cases)
