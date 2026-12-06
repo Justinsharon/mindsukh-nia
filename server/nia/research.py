@@ -212,7 +212,7 @@ def rate_transcript(uid: str, sid: str, mode: str) -> dict | None:
 
 
 def heard_for(uid: str, limit: int = 10) -> list[dict]:
-    return sorted([d for d in store.list_docs("textRatings", 5000) if d.get("uid") == uid], key=lambda d: -d.get("at", 0))[:limit]
+    return sorted(store.where("textRatings", "uid", uid, 500), key=lambda d: -d.get("at", 0))[:limit]
 
 
 # ---------------------------------------------------------------- pairing and agreement (Research tab, nightly → BigQuery)

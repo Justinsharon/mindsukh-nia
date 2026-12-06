@@ -51,6 +51,15 @@ def list_docs(collection: str, limit: int = 50) -> list[dict]:
     return [dict(s.to_dict(), id=s.id) for s in db().collection(collection).limit(limit).stream()]
 
 
+def where(collection: str, field: str, value, limit: int = 2000) -> list[dict]:
+    """Documents in a collection whose field equals value: one indexed query instead of reading the whole collection."""
+    if config.OFFLINE:
+        return [d for d in list_docs(collection, 100000) if d.get(field) == value][-limit:]
+    from google.cloud.firestore_v1.base_query import FieldFilter
+    q = db().collection(collection).where(filter=FieldFilter(field, "==", value)).limit(limit)
+    return [dict(s.to_dict(), id=s.id) for s in q.stream()]
+
+
 def delete(path: str) -> None:
     if config.OFFLINE:
         _mem.pop(path, None); return

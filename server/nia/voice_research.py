@@ -49,7 +49,7 @@ def save(uid: str, sid: str, result: dict, language: str, mode: str = "call", id
 def for_person(uid: str, sids: list[str] | None = None, limit: int = 20) -> dict | None:
     """For the counsellor console: the latest result (preferring this alert's conversations), each conversation's
     highest band, and the person's history across onboarding, check-ins and calls, newest first."""
-    rows = sorted([d for d in store.list_docs("voiceResearch", 5000) if d.get("uid") == uid], key=lambda d: d.get("at", 0))
+    rows = sorted(store.where("voiceResearch", "uid", uid, 1000), key=lambda d: d.get("at", 0))
     if not rows:
         return None
     here = [d for d in rows if sids and d.get("sessionId") in sids]

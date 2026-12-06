@@ -56,7 +56,7 @@ def _slot_ts(spec) -> float | None:
 
 
 def booked(uid: str) -> list[dict]:
-    return sorted([b for b in store.list_docs("bookings", 500) if b.get("uid") == uid and b.get("status") == "booked"],
+    return sorted([b for b in store.where("bookings", "uid", uid, 300) if b.get("status") == "booked"],
                   key=lambda b: b.get("at", 0))
 
 

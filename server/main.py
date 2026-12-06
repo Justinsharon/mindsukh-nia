@@ -443,9 +443,9 @@ def _person_record(uid: str) -> dict:
     """Everything a counsellor needs about one person, across time: episodes, conversations, check-ins, safety
     backstop hits, voice signals, care plan, bookings and notes. Counsellors only; never HR."""
     prof = store.get(f"users/{uid}") or {}
-    alerts = sorted([a for a in store.list_docs("alerts", 2000) if a.get("uid") == uid], key=lambda a: -a.get("createdAt", 0))
-    sess = sorted([x for x in store.list_docs("sessions", 3000) if x.get("uid") == uid], key=lambda x: -x.get("startedAt", 0))
-    events = sorted([e for e in store.list_docs("safetyEvents", 5000) if e.get("uid") == uid], key=lambda e: -e.get("at", 0))
+    alerts = sorted(store.where("alerts", "uid", uid, 500), key=lambda a: -a.get("createdAt", 0))
+    sess = sorted(store.where("sessions", "uid", uid, 1000), key=lambda x: -x.get("startedAt", 0))
+    events = sorted(store.where("safetyEvents", "uid", uid, 1000), key=lambda e: -e.get("at", 0))
     days = sorted({d["id"] for d in store.list_docs(f"users/{uid}/checkins", 400)}, reverse=True)[:30]
     checkins = [{"day": d, **(store.get(f"users/{uid}/checkins/{d}") or {})} for d in days]
     count = lambda xs, key, val: sum(1 for x in xs if x.get(key) == val)  # noqa: E731
@@ -510,13 +510,27 @@ async def console_person_summary(uid: str, req: Request) -> dict:
     """Nia's running clinical summary of the person's record, for the counsellor. Plain words, no diagnosis."""
     who = bearer(req); need_role(who["uid"], "counsellor")
     rec = await asyncio.to_thread(_person_record, uid)
-    rec.pop("summary", None)
+    # Only what the summary needs, compact: the whole record (transcript metadata, 40 safety rows…) made the call slow.
+    c = rec["counts"]
+    brief = {"person": {k: rec["person"].get(k) for k in ("name", "language", "focusAreas", "answers")}, "counts": c,
+             "episodes": [{k: e.get(k) for k in ("route", "reason", "status", "left", "createdAt")} for e in rec["episodes"][:8]],
+             "keywordPhrases": rec["phrases"][:5],
+             "safety": [{k: e.get(k) for k in ("route", "by", "phrase", "quote")} for e in rec["safety"][:6]],
+             "checkins": [{k: x.get(k) for k in ("day", "mood", "stress", "sleep", "goalDone")} for x in rec["checkins"][:21]],
+             "tones": [t.get("tone") for t in rec["tones"][:5]],
+             "voice": {k: (rec["voice"] or {}).get(k) for k in ("depression", "anxiety", "language")} if rec.get("voice") else None,
+             "questionnaires": [{k: m.get(k) for k in ("at", "phqTotal", "phqBand", "gadTotal", "gadBand")} for m in rec.get("measures", [])[:4]],
+             "heard": [{k: h.get(k) for k in ("mode", "phqHeard", "phqItems", "gadHeard", "gadItems")} for h in rec.get("heard", [])[:3]],
+             "plan": [g.get("title") for g in (rec["plan"].get("goals") or [])[:4]],
+             "exercises": [{k: x.get(k) for k in ("kind", "thought", "activity", "done")} for x in rec.get("cbt", [])[:5]],
+             "upcoming": [b.get("counsellor") for b in rec["bookings"][:2]]}
     prompt = ("You are writing a short running summary of one employee's record for their MindSukh counsellor. Use only "
-              "the data below. 5-7 sentences, plain words: what they've been dealing with, how often they've needed a "
-              "person (episodes), any safety-backstop hits and what triggered them, trends in check-ins (mood, stress, "
-              "sleep), voice signals if present (a research signal, never a diagnosis), what's in the plan, and what to "
-              "watch next. Never diagnose. No scores about the person except the PHQ-9/GAD-7 ranges if listed.\n\n"
-              f"DATA: {json.dumps(rec, ensure_ascii=False, default=str)[:24000]}")
+              "the data below and get the counts exactly right (counts.keywordHits and keywordPhrases are the safety-backstop "
+              "keyword hits). 5-7 sentences, plain words: what they've been dealing with, how often they've needed a person "
+              "(episodes), keyword-backstop hits and what triggered them, check-in trends (mood, stress, sleep), questionnaire "
+              "ranges and voice/words signals if present (research signals, never a diagnosis), what's in the plan and exercises, "
+              "and what to watch before the next session. Never diagnose.\n\n"
+              f"DATA: {json.dumps(brief, ensure_ascii=False, default=str)[:9000]}")
     txt = await asyncio.to_thread(ai.text_call, config.TEXT_MODEL, prompt) or "Couldn't write a summary right now. The record below is complete."
     doc = {"text": txt, "at": store.now(), "by": who["uid"]}
     await asyncio.to_thread(store.set, f"personSummaries/{uid}", doc, False)

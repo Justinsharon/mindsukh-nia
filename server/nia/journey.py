@@ -106,7 +106,7 @@ def playbook(uid: str) -> dict:
         if item in lib and item not in hidden and len(worked) < 4:
             worked.append({"title": lib[item]["title"], "why": f"You tried it · last on {day}"})
     # sessions that felt better
-    feels = [s.get("feel") for s in store.list_docs("sessions", 3000) if s.get("uid") == uid and s.get("feel")]
+    feels = [s.get("feel") for s in store.where("sessions", "uid", uid, 1000) if s.get("feel")]
     better = sum(1 for f in feels if f == "better")
     if better:
         worked.append({"title": "Talking it through", "why": f"You felt “better” after {better} of {len(feels)} conversations"})
@@ -318,7 +318,7 @@ def mark_step(fid: str, step: str, by: str) -> bool:
 
 
 def my_followup(uid: str) -> dict | None:
-    mine = [dict(f, id=f["id"]) for f in store.list_docs("followups", 2000) if f.get("uid") == uid and f.get("closedAt", 0) >= store.now() - 10 * DAY]
+    mine = [dict(f, id=f["id"]) for f in store.where("followups", "uid", uid, 200) if f.get("closedAt", 0) >= store.now() - 10 * DAY]
     if not mine:
         return None
     f = max(mine, key=lambda x: x.get("closedAt", 0)); st = followup_state(f)
@@ -383,8 +383,8 @@ def patterns() -> dict:
 # ---------------------------------------------------------------- 28 · what MindSukh keeps
 def record(uid: str) -> dict:
     prof = store.get(f"users/{uid}") or {}
-    sess = [s for s in store.list_docs("sessions", 3000) if s.get("uid") == uid and not s.get("forgotten")]
-    notes = [a for a in store.list_docs("alerts", 2000) if a.get("uid") == uid and a.get("notesApproved")]
+    sess = [s for s in store.where("sessions", "uid", uid, 1000) if not s.get("forgotten")]
+    notes = [a for a in store.where("alerts", "uid", uid, 500) if a.get("notesApproved")]
     recap = prof.get("recap") or {}
     return {"remember": prof.get("remember", True), "recap": recap.get("tags", []) if prof.get("remember", True) else [],
             "conversations": len(sess), "checkins": len(checkins(uid, 365)), "notes": len(notes),
