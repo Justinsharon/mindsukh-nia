@@ -41,10 +41,13 @@ Open with: "Hi, I'm Nia. I'll ask you a few short questions so I can suggest thi
 minutes, you can skip anything, and none of it is shared with your employer. Ready?"
 After OB-05, offer an optional one-minute gentle breathing exercise, then say their starting plan is ready and call end_call.
 If they start talking about something difficult, follow them (support first); onboarding can continue another day.""",
-    "checkin": """MODE: 2-minute daily voice check-in. One thing at a time: mood (calm/okay/low/stressed), then tell them to slide
-stress on screen or say a number, sleep last night, whether they managed their goal (no pressure, "not today is fine"),
-then today's question of the day. Call log_checkin with what they said. Then suggest one thing for tonight via
-recommend_content and say goodbye.""",
+    "checkin": """MODE: 2-minute daily voice check-in, the same five steps as the app screens, one at a time:
+1 mood (calm / okay / low / stressed), 2 stress (tell them to slide it on screen or just say a number), 3 sleep last night
+(hours), 4 their goal ("{goal}": did they manage it? "not today is fine"), 5 the question of the day.
+IMPORTANT: right after EACH answer, call log_checkin with ONLY that one field (e.g. log_checkin(mood="stressed")), so the
+screen moves on. Then reflect in a few words and ask the next one. At the end suggest one thing for tonight via
+recommend_content, say goodbye and call end_call.
+""",
     "call": """MODE: open conversation. Listen first. Follow M01 and the pathway guidance. Offer to save one agreed next step
 (save_next_step) or book a session (book_session) when it fits. If they ask for a person, call start_handoff(route="counsellor").""",
     "chat": """MODE: typed chat. Same Nia, slightly longer replies are fine, still one question at a time.""",
@@ -57,7 +60,7 @@ def instruction(ctx: ReadonlyContext) -> str:
     areas = ", ".join(content.AREA_NAMES.get(a, a) for a in s.get("focus_areas", [])) or "not set yet"
     memory = (f"\nPERSON: {s.get('name', 'there')}. Focus areas: {areas}. "
               f"Care plan goals: {s.get('goals', 'none yet')}. Question of the day id: {s.get('qotd', 'none')}.\n")
-    return PERSONA + "\n" + MODES.get(mode, MODES["call"]) + memory + "\n\n=== KNOWLEDGE BASE (psychiatrist-approved) ===\n" + _CORE
+    return PERSONA + "\n" + MODES.get(mode, MODES["call"]).replace("{goal}", s.get("my_goal", "their goal")) + memory + "\n\n=== KNOWLEDGE BASE (psychiatrist-approved) ===\n" + _CORE
 
 
 nia_live = Agent(

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, logout } from "../lib/api";
 import { startCall } from "../lib/rtc";
-import { A } from "../ui";
+import { A, Phone, Logo, Ic } from "../ui";
 
 function useEvery<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
   const [v, setV] = useState<T | null>(null); const [err, setErr] = useState("");
@@ -12,7 +12,7 @@ function useEvery<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
 
 export function Banner({ who, on }: { who: "Care" | "HR" | "Crisis"; on: string }) {
   const nav = useNavigate();
-  const links = who === "Care" ? [["Alerts", "/console"]] : who === "Crisis" ? [["Standby", "/crisis"]] : [["Overview", "/hr"]];
+  const links = who === "Care" ? [["Alerts", "/console"], ["Sessions & notes", "/console/notes"]] : who === "Crisis" ? [["Standby", "/crisis"]] : [["Overview", "/hr"], ["Business impact", "/hr/impact"]];
   return <div className="dban"><img src={A("ph_banner.webp")} alt="" /><nav aria-label={who}>
     <span className="serif" style={{ color: "var(--cream)", fontSize: 24, marginRight: 8 }}>MindSukh {who}</span>
     {links.map(([l, to]) => <Link key={to} className={"pill" + (on === l ? " on" : "")} to={to}>{l}</Link>)}
@@ -141,18 +141,81 @@ export function CrisisTeam() {
   const join = async (id: string) => { await api(`/api/alerts/${id}/crisisjoin`, {}); setJoinedId(id); stopRef.current = await startCall(id, "crisis", (peer, live) => setPeers((p) => ({ ...p, [peer]: live }))); };
   const leave = () => { stopRef.current?.(); setJoinedId(""); setPeers({}); };
   const list = (d?.alerts || []) as any[];
-  return <div className="desk"><Banner who="Crisis" on="Standby" /><main className="dmain" style={{ maxWidth: 720 }}>
-    <div className="k" style={{ color: "#9A3B2F" }}>MindSukh crisis support team</div>
-    <h1 className="serif" style={{ fontSize: 34, margin: "6px 0 14px" }}>{joinedId ? "You're on the call." : ringing.length ? <>Someone needs you <em style={{ color: "#9A3B2F" }}>now</em>.</> : armed ? "On standby. Keep this screen open." : "Start standby to be rung."}</h1>
-    {!armed && <button className="btn p" style={{ width: "100%", minHeight: 64 }} onClick={arm}>Start standby (turns on sound and microphone)</button>}
+  return <Phone bg="ridge">
+    <div className="top"><Logo /><span className="grow" /><span className="pill" style={{ border: "1.5px solid var(--cream)" }}>Crisis team</span><button className="pill" onClick={async () => { await logout(); location.href = "/"; }}>Sign out</button></div>
+    <div className="scroll">
+      <div className="eyebrow" style={{ color: "#F6B3A6" }}>MindSukh crisis support team</div>
+      <h1 className="serif" style={{ fontSize: 32, margin: 0 }}>{joinedId ? <>You're <em>on the call.</em></> : ringing.length ? <>Someone needs you <em>now.</em></> : armed ? <>On standby. <em>Keep this open.</em></> : <>Start standby <em>to be rung.</em></>}</h1>
+      {!armed && <button className="btn p" style={{ minHeight: 64 }} onClick={arm}>Start standby (turns on sound and microphone)</button>}
+      {err && <div className="err">{err}</div>}
+      {list.map((a) => <div key={a.id} className={a.crisisTeam === "requested" ? "safe-card" : "glass"} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="row wrap" style={{ gap: 8 }}><span className="tag" style={{ background: "#B5473A", color: "#fff" }}>{(ROUTE[a.route] || ROUTE.support)[0]}</span><b>{a.name}</b>{a.left && <span className="tag" style={{ background: "#7A2A20", color: "#fff" }}>LEFT</span>}</div>
+        <div className="small" style={{ opacity: 0.85 }}>{a.status === "joined" ? `${a.counsellor} is on the call` : "No counsellor yet"} · requested by {a.crisisTeamBy === "auto" ? "the 60-second timeout" : a.crisisTeamBy}</div>
+        <p className="serif" style={{ fontSize: 19, lineHeight: 1.35, margin: 0 }}>{a.contextCard || a.reason}</p>
+        {a.tone?.tone && <div className="small" style={{ opacity: 0.85 }}>Sounds: {a.tone.tone}</div>}
+        {joinedId === a.id
+          ? <div className="row wrap"><span className="pill" style={{ background: "rgba(143,179,154,.3)" }}>{peers.employee ? `Talking with ${a.name}` : "Connecting voice…"}{peers.counsellor ? " · counsellor connected" : ""}</span><button className="btn s" onClick={leave}>Leave call</button></div>
+          : <button className="btn red" style={{ minHeight: 60 }} disabled={!armed || !!joinedId} onClick={() => join(a.id)}><Ic.phone />Join call</button>}
+      </div>)}
+      {armed && !list.length && <div className="glass small">Nothing right now. This screen rings and vibrates when a counsellor brings you in, or when no counsellor has joined a crisis call within 60 seconds.</div>}
+    </div></Phone>;
+}
+
+
+/** C4 · Sessions and notes: Nia drafts, the counsellor decides what goes in the record. */
+export function Notes() {
+  const [d, err] = useEvery(() => api("/api/console/sessions"), 5000);
+  const [sel, setSel] = useState<string>(""); const [n, setN] = useState<any>(null); const [busy, setBusy] = useState(false); const [saved, setSaved] = useState("");
+  const a = (d?.today || []).find((x: any) => x.id === sel);
+  useEffect(() => { if (!sel && d?.today?.length) setSel(d.today[d.today.length - 1].id); }, [d]); // eslint-disable-line
+  useEffect(() => { setSaved(""); setN(a?.notes || a?.notesDraft || null); }, [sel]); // eslint-disable-line
+  const draft = async () => { setBusy(true); try { const r = await api(`/api/alerts/${sel}/draftnotes`, {}); setN(r.draft); } finally { setBusy(false); } };
+  const save = async (approve: boolean) => { await api(`/api/alerts/${sel}/notes`, { notes: n, approve }); setSaved(approve ? "Approved and added to the record." : "Draft saved."); };
+  const F: [string, string][] = [["concern", "Presenting concern"], ["safety", "Safety"], ["done", "Done in session"], ["plan", "Plan"]];
+  const t = (x: number) => new Date(x * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+  return <div className="desk"><Banner who="Care" on="Sessions & notes" /><main className="dmain">
+    <div className="k">Sessions and notes</div><h1 className="serif" style={{ fontSize: 40, margin: "6px 0 18px" }}>Nia drafts. <em style={{ color: "var(--pine)" }}>You</em> decide what goes in the record.</h1>
     {err && <div className="err">{err}</div>}
-    <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 14 }}>{list.map((a) => <div key={a.id} className="panel" style={{ border: a.crisisTeam === "requested" ? "3px solid #B5473A" : undefined }}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}><span className="tag" style={{ background: "#B5473A", color: "#fff" }}>{(ROUTE[a.route] || ROUTE.support)[0]}</span><b>{a.name}</b>{a.left && <span className="tag" style={{ background: "#7A2A20", color: "#fff" }}>LEFT</span>}<span style={{ color: "#56615A", fontSize: 13 }}>{a.status === "joined" ? `${a.counsellor} is on the call` : "No counsellor yet"} · requested by {a.crisisTeamBy === "auto" ? "60-second timeout" : a.crisisTeamBy}</span></div>
-      <p className="serif" style={{ fontSize: 18, lineHeight: 1.35, margin: "10px 0" }}>{a.contextCard || a.reason}</p>
-      {a.tone?.tone && <div style={{ fontSize: 13, color: "#56615A" }}>Sounds: {a.tone.tone}</div>}
-      <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>{joinedId === a.id
-        ? <><span className="pill" style={{ background: "#E4ECE6", color: "var(--pine)" }}>{peers.employee ? `Talking with ${a.name}` : "Connecting voice…"}{peers.counsellor ? " · counsellor connected" : ""}</span><button className="btn s" onClick={leave}>Leave call</button></>
-        : <button className="btn" style={{ background: "#B5473A", color: "#fff", flex: 1, minHeight: 56 }} disabled={!armed || !!joinedId} onClick={() => join(a.id)}>Join call</button>}</div>
-    </div>)}{armed && !list.length && <div className="panel">Nothing right now. This screen rings and vibrates when a counsellor brings you in.</div>}</div>
-  </main></div>;
+    <div className="grid2">
+      <section className="panel"><div className="k">Today</div><table className="t"><tbody>
+        {(d?.today || []).map((x: any) => <tr key={x.id} onClick={() => setSel(x.id)} style={{ cursor: "pointer", background: x.id === sel ? "#F1E6DA" : undefined }}><td>{t(x.createdAt)}</td><td><b>{x.name}</b> · {x.route === "crisis" ? "crisis handoff" : x.route === "medical" ? "medical" : "live handoff"}</td><td>{x.notesApproved ? "Done" : x.status === "closed" ? "Notes due" : x.status === "joined" ? "On call" : "Waiting"}</td></tr>)}
+        {d && !d.today?.length && <tr><td>No handoffs today yet.</td></tr>}</tbody></table>
+        <div className="k" style={{ marginTop: 18 }}>Upcoming sessions</div><table className="t"><tbody>
+        {(d?.upcoming || []).map((b: any) => <tr key={b.id}><td>{b.whenLabel}</td><td><b>{b.counsellor}</b> · video, {b.mins || 50} min</td><td>{b.by === "nia" ? "Booked by Nia" : "Booked by employee"}</td></tr>)}
+        {d && !d.upcoming?.length && <tr><td>No sessions booked.</td></tr>}</tbody></table></section>
+      <section className="panel">{!a ? <p>Pick a conversation on the left.</p> : <>
+        <div className="k">Handoff notes · {a.name} · {t(a.createdAt)}</div>
+        {!n ? <><p style={{ color: "#3B463F" }}>Nia can draft notes from the transcript and her context card. Nothing goes in the record until you approve it.</p><button className="btn p" disabled={busy} onClick={draft}>{busy ? "Drafting…" : "Draft notes with Nia"}</button></>
+          : <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}><div style={{ fontSize: 13, color: "#56615A" }}>{a.notesApproved ? "In the record" : "Draft by Nia from the transcript. Edit anything."}</div>
+            {F.map(([k, l]) => <label key={k}><b style={{ fontSize: 13 }}>{l}</b><textarea rows={3} value={n[k] || ""} onChange={(e) => setN({ ...n, [k]: e.target.value })} /></label>)}
+            <div style={{ display: "flex", gap: 10 }}><button className="btn p" style={{ flex: 1 }} onClick={() => save(true)}>Approve to record</button><button className="btn s" onClick={() => save(false)}>Save draft</button><button className="btn s" disabled={busy} onClick={draft}>Redraft</button></div>
+            {saved && <div role="status" style={{ fontSize: 14, color: "var(--pine)" }}>{saved}</div>}</div>}</>}</section>
+    </div></main></div>;
+}
+
+/** H2 · Business impact: every assumption visible and editable. Sample inputs, not a promise. */
+export function Impact() {
+  const [v, setV] = useState({ employees: 1000, ctc: 1200000, attrition: 18, replace: 6, affected: 30, absent: 6, presentee: 10, attributable: 20, effect: 25, price: 1200 });
+  const u = (k: keyof typeof v) => (e: any) => setV({ ...v, [k]: Number(e.target.value) || 0 });
+  const day = v.ctc / 240, aff = v.employees * v.affected / 100;
+  const absenteeism = aff * v.absent * day, presenteeism = aff * v.ctc * v.presentee / 100;
+  const attrition = v.employees * v.attrition / 100 * v.attributable / 100 * v.ctc / 12 * v.replace;
+  const cost = absenteeism + presenteeism + attrition, mind = v.price * v.employees, avoided = cost * v.effect / 100;
+  const inr = (x: number) => "₹" + (x >= 1e7 ? (x / 1e7).toFixed(2) + " Cr" : (x / 1e5).toFixed(1) + " L");
+  const In = ({ k, l, s = "" }: { k: keyof typeof v; l: string; s?: string }) => <label style={{ display: "block", marginBottom: 10 }}><span style={{ fontSize: 13, fontWeight: 600 }}>{l}{s && <span style={{ color: "#56615A", fontWeight: 400 }}> · {s}</span>}</span><input type="number" value={v[k]} onChange={u(k)} /></label>;
+  return <div className="desk"><Banner who="HR" on="Business impact" /><main className="dmain">
+    <div className="k">Acme Tech · aggregates only</div><h1 className="serif" style={{ fontSize: 40, margin: "6px 0 18px" }}>What poor mental health <em style={{ color: "#9A3B2F" }}>costs</em>, and what you get back</h1>
+    <div className="grid2">
+      <section className="panel"><div className="k">Your inputs</div>
+        {In({ k: "employees", l: "Employees" })}{In({ k: "ctc", l: "Average annual cost to company (₹)" })}{In({ k: "attrition", l: "Annual attrition", s: "%" })}{In({ k: "replace", l: "Cost to replace one employee", s: "months of salary" })}
+        <details><summary style={{ cursor: "pointer", fontWeight: 600, margin: "6px 0 10px" }}>Assumptions (editable)</summary>
+          {In({ k: "affected", l: "Employees affected by poor mental health", s: "%" })}{In({ k: "absent", l: "Extra days absent per affected employee", s: "days/yr" })}{In({ k: "presentee", l: "Productivity lost while at work (affected)", s: "%" })}{In({ k: "attributable", l: "Share of attrition linked to mental health", s: "%" })}{In({ k: "effect", l: "Reduction with MindSukh", s: "% of that cost" })}{In({ k: "price", l: "MindSukh price per employee per year (₹)" })}</details>
+        <p style={{ fontSize: 13, color: "#56615A" }}>Method: absenteeism, lost productivity and attrition, the same three cost lines as the Deloitte India estimate. Every assumption is shown and editable.</p></section>
+      <section className="panel ink"><div className="k">Estimated yearly impact</div>
+        <div style={{ display: "grid", gap: 10, marginTop: 10 }}>{[["Current cost of poor mental health", inr(cost)], ["· absenteeism", inr(absenteeism)], ["· lost productivity", inr(presenteeism)], ["· attrition", inr(attrition)], ["MindSukh cost", inr(mind)], ["Avoided absenteeism, productivity loss and attrition", inr(avoided)]].map(([l, x]) => <div key={l} style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(251,246,240,.15)", paddingBottom: 8, opacity: l.startsWith("·") ? 0.75 : 1 }}><span>{l}</span><b>{x}</b></div>)}</div>
+        <div className="serif" style={{ fontSize: 64, marginTop: 14 }}>{mind ? (avoided / mind).toFixed(1) : "–"}×</div><div>estimated return on sample inputs</div>
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", height: 120, marginTop: 16 }}><div style={{ flex: 1, background: "rgba(251,246,240,.35)", height: `${Math.min(100, 100 * mind / Math.max(mind, avoided))}%`, borderRadius: 8 }} /><div style={{ flex: 1, background: "var(--peach)", height: `${Math.min(100, 100 * avoided / Math.max(mind, avoided))}%`, borderRadius: 8 }} /></div>
+        <div style={{ display: "flex", gap: 8, fontSize: 13 }}><span style={{ flex: 1 }}>MindSukh cost · 1.0×</span><span style={{ flex: 1 }}>Avoided cost · {mind ? (avoided / mind).toFixed(1) : "–"}×</span></div>
+        <button className="btn s" style={{ marginTop: 14, color: "var(--cream)", borderColor: "rgba(251,246,240,.5)" }} onClick={() => print()}>Download for finance (PDF)</button></section>
+    </div></main></div>;
 }

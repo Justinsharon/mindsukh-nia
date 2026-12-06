@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useNia, type Handoff } from "../lib/live";
 import { startCall, type Role } from "../lib/rtc";
-import { api } from "../lib/api";
+import { api, me } from "../lib/api";
 import { Phone, Orb, Top, Ic, A } from "../ui";
 
 function Lines({ lines }: { lines: { role: string; text: string }[] }) {
@@ -23,6 +23,8 @@ function TypeBox({ onSend }: { onSend: (t: string) => void }) {
 /** Crisis and medical screens: safety mode (KB M00). Help first, no motion. In a crisis the person is never asked to
  *  call anyone: Nia stays, a counsellor joins, and the counsellor brings in the crisis support team. */
 function Safety({ route, handoff, onMute, remote }: { route: "crisis" | "medical"; handoff: Handoff; onMute: () => void; remote: Partial<Record<Role, boolean>> }) {
+  const [tc, setTc] = useState<{ name?: string; phone?: string }>({});
+  useEffect(() => { me().then((u: any) => setTc({ name: u?.trustedName, phone: u?.trustedPhone })).catch(() => {}); }, []);
   const joined = handoff.status === "joined";
   const counsellorIn = joined && handoff.counsellor !== "MindSukh crisis team";
   const team = handoff.crisisTeam || "none";
@@ -57,6 +59,8 @@ function Safety({ route, handoff, onMute, remote }: { route: "crisis" | "medical
         {row("PM", "#F4C4A1", "var(--forest)", counsellorIn ? handoff.counsellor! : "MindSukh counsellor", counsellorIn ? (remote.counsellor ? "With you by voice" : "Connecting audio…") : "Being asked to join", counsellorIn)}
         {row("CT", "var(--pine)", "var(--cream)", "Crisis support team", team === "joined" ? (remote.crisis ? "With you by voice" : "Connecting audio…") : team === "requested" ? "Joining now" : "Your counsellor will bring them in", team === "joined")}
       </div>
+      <div className="safe-box" style={{ padding: 14 }}><b>Is someone near you right now?</b> A friend, family member or neighbour who could be with you.
+        {tc.phone && <a className="btn s" style={{ marginTop: 10, color: "var(--forest)", borderColor: "var(--forest)", background: "transparent" }} href={`tel:${tc.phone}`}>Call {tc.name ? tc.name.split(/[ ,(]/)[0] : "my trusted contact"}</a>}</div>
       <div className="small" style={{ color: "#3B463F" }}>We'll only show someone as joined once they're actually on the call. Nothing about this reaches your employer.</div>
       <div className="row" style={{ marginTop: "auto", justifyContent: "flex-end" }}><button className="icb" aria-label="Mute" onClick={onMute} style={{ border: "2px solid var(--pine)", color: "var(--pine)", background: "transparent" }}><Ic.mic /></button></div>
     </div></Phone>;
@@ -77,7 +81,7 @@ export function Call() {
     startCall(n.handoff.alertId, "employee", (peer, live) => setPeers((p) => ({ ...p, [peer]: live }))).then((f) => (stop = f)).catch(() => {});
     return () => stop?.();
   }, [inCall, n.handoff.alertId]);
-  useEffect(() => { if (n.status === "ended") nav(mode === "checkin" ? "/tonight" : "/summary"); }, [n.status]); // eslint-disable-line
+  useEffect(() => { if (n.status === "ended") nav(mode === "checkin" ? "/tonight" : `/summary${n.sid ? `?sid=${n.sid}` : ""}`); }, [n.status]); // eslint-disable-line
 
   if (n.route === "crisis" || n.route === "medical") return <Safety route={n.route} handoff={n.handoff} remote={peers} onMute={() => n.setMuted(!n.muted)} />;
   const joined = n.handoff.status === "joined";
@@ -103,19 +107,26 @@ export function Call() {
 }
 
 export function Onboarding() {
-  const nav = useNavigate(); const n = useNia("onboarding");
+  const nav = useNavigate(); const n = useNia("onboarding"); const [typed, setTyped] = useState(false);
   const answered = Math.max(0, ...n.tools.filter((t) => t.name === "record_onboarding_answer" && t.result).map((t) => t.result.day0_answered || 0));
   useEffect(() => { if (n.status === "ended") nav("/ready"); }, [n.status]); // eslint-disable-line
+  useEffect(() => { n.setMuted(typed); }, [typed]); // eslint-disable-line
   const state = n.status === "speaking" ? "speaking" : n.status === "listening" ? "listening" : "idle";
+  const lastNia = [...n.lines].reverse().find((l) => l.role === "nia")?.text || "";
+  const askSleep = /sleep|neend|so pa/i.test(lastNia) && answered < 3;
+  const modes = <div className="row" role="group" aria-label="Answer by" style={{ gap: 0, background: "rgba(30,42,36,.5)", borderRadius: 99, padding: 3, border: "1px solid var(--line)" }}>
+    {([[false, "Talk"], [true, "Type"]] as const).map(([v, l]) => <button key={l} className={"chip" + (typed === v ? " on" : "")} aria-pressed={typed === v} style={{ minHeight: 36, border: "none", padding: "0 14px", fontSize: 12, background: typed === v ? undefined : "transparent" }} onClick={() => setTyped(v)}>{l}</button>)}</div>;
   return <Phone bg="full">
-    <Top back="/consent" title={<span className="pill">Getting to know you · about 4 min</span>} />
+    <Top back="/consent" title={<span className="pill">Getting to know you</span>} right={modes} />
     <div className="row" style={{ justifyContent: "center", gap: 6 }} role="img" aria-label={`Question ${Math.min(answered + 1, 5)} of 5`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} style={{ width: 30, height: 5, borderRadius: 5, background: i < answered ? "var(--peach)" : "rgba(251,246,240,.3)" }} />)}</div>
+    {typed && n.status !== "idle" && <div className="center small muted">Question {Math.min(answered + 1, 5)} of 5 · skip any</div>}
     <div className="mid" style={{ justifyContent: "flex-start" }}>
-      {n.status === "idle" ? <div className="glass center"><Orb size={130} /><h1 className="q" style={{ marginTop: 10 }}>Five short questions, <em>by voice</em></h1><p className="muted">Skip anything. None of it is shared with your employer.</p></div>
-        : <><div style={{ display: "grid", placeItems: "center" }}><Orb size={130} state={state} /></div>{n.status === "mic_blocked" && <div className="err">Microphone blocked. Type your answers below.</div>}<Lines lines={n.lines} /></>}
-      <div className="glass row small"><img src={A(answered >= 3 ? "torus3.webp" : "torus2.webp")} alt="" style={{ width: 52 }} /><span><b>Your profile is {answered * 20}% complete</b><br /><span className="muted">The rest comes one question a day in your check-ins.</span></span></div>
+      {n.status === "idle" ? <div className="glass center"><Orb size={130} /><h1 className="q" style={{ marginTop: 10 }}>Five short questions, <em>{typed ? "by typing" : "by voice"}</em></h1><p className="muted">Skip anything. None of it is shared with your employer.</p></div>
+        : <>{!typed && <div style={{ display: "grid", placeItems: "center" }}><Orb size={130} state={state} /></div>}{n.status === "mic_blocked" && <div className="err">Microphone blocked. Switch to Type above.</div>}<Lines lines={n.lines} /></>}
+      {askSleep && n.status !== "idle" && <div className="glass"><div className="small">Roughly how many hours a night?</div><div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 6, marginTop: 8 }}>{["Under 5", "5–6", "6–7", "7–8", "8+"].map((h) => <button key={h} className="chip" style={{ fontSize: 13, padding: 0, minHeight: 48 }} onClick={() => n.say(`About ${h} hours a night.`)}>{h}</button>)}</div><div className="small muted" style={{ marginTop: 6 }}>Numbers are always a tap. Nia never asks you to rate yourself out loud.</div></div>}
+      {!typed && <div className="glass row small"><img src={A(answered >= 3 ? "torus3.webp" : "torus2.webp")} alt="" style={{ width: 52 }} /><span><b>Your profile is {answered * 20}% complete</b><br /><span className="muted">The rest comes one question a day in your check-ins.</span></span></div>}
     </div>
-    <div className="foot">{n.status === "idle" ? <button className="btn p" onClick={n.start}><Ic.mic />Start with Nia</button> : <><TypeBox onSend={n.say} /><button className="link" onClick={() => { n.stop(); nav("/ready"); }}>Finish later</button></>}</div>
+    <div className="foot">{n.status === "idle" ? <button className="btn p" onClick={n.start}>{typed ? <><Ic.chat />Start typing with Nia</> : <><Ic.mic />Start with Nia</>}</button> : <><TypeBox onSend={n.say} /><button className="link" onClick={() => { n.stop(); nav("/ready"); }}>Finish later</button></>}</div>
   </Phone>;
 }
 

@@ -17,6 +17,7 @@ export function useNia(mode: "onboarding" | "call" | "checkin", resume = "") {
   const [tools, setTools] = useState<{ name: string; result?: any; args?: any }[]>([]);
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
+  const [sid, setSid] = useState("");
   const ws = useRef<WebSocket | null>(null);
   const out = useRef<AudioContext | null>(null);
   const mic = useRef<AudioContext | null>(null);
@@ -70,8 +71,9 @@ export function useNia(mode: "onboarding" | "call" | "checkin", resume = "") {
       else if (m.type === "route") setRoute(m.route);
       else if (m.type === "handoff") setHandoff((h) => (h.status === "joined" && m.status !== "closed" && m.status !== "joined" ? h : { ...h, status: m.status, alertId: m.alertId || h.alertId, counsellor: m.counsellor || h.counsellor }));
       else if (m.type === "crisis_team") setHandoff((h) => ({ ...h, alertId: m.alertId || h.alertId, crisisTeam: h.crisisTeam === "joined" ? "joined" : m.status }));
+      else if (m.type === "session") setSid(m.sid);
       else if (m.type === "tool") setTools((x) => [...x, { name: m.name, args: m.args }]);
-      else if (m.type === "tool_result") setTools((x) => [...x, { name: m.name, result: m.result }]);
+      else if (m.type === "tool_result") setTools((x) => [...x, { name: m.name, result: m.result, args: m.args }]);
       else if (m.type === "end_call") stop();
       else if (m.type === "error") { setError(m.message); setStatus("error"); }
     };
@@ -98,5 +100,5 @@ export function useNia(mode: "onboarding" | "call" | "checkin", resume = "") {
   const say = useCallback((text: string) => { ws.current?.send(JSON.stringify({ type: "text", text })); setLines((p) => [...p, { role: "user", text, final: true }]); }, []);
 
   useEffect(() => () => stop(), [stop]);
-  return { status, lines, route, handoff, tools, error, muted, setMuted, start, stop, say };
+  return { status, lines, route, handoff, tools, error, muted, setMuted, start, stop, say, sid };
 }

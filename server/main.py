@@ -12,7 +12,7 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
-from nia import config, content, insights, jobs, store, triage
+from nia import ai, care, config, content, insights, jobs, store, triage
 from nia.agent import nia_live, nia_text
 
 log = logging.getLogger("mindsukh")
@@ -88,7 +88,17 @@ def _demo_week(uid: str) -> None:
     for i, (mood, stress, sleep) in enumerate(DEMO_DAYS):
         d = (today - datetime.timedelta(days=len(DEMO_DAYS) - i)).isoformat()
         if not store.get(f"users/{uid}/checkins/{d}"):
-            store.set(f"users/{uid}/checkins/{d}", {"mood": mood, "stress": stress, "sleep": sleep, "via": "demo", "at": store.now()})
+            store.set(f"users/{uid}/checkins/{d}", {"mood": mood, "stress": stress, "sleep": sleep, "via": "demo",
+                                                    "goalDone": "yes" if i % 2 else "no", "at": store.now()})
+    prof = store.get(f"users/{uid}") or {}
+    if not prof.get("myGoal"):
+        store.set(f"users/{uid}", {"myGoal": "Switch off by 11 PM", "focusAreas": prof.get("focusAreas") or ["managing_workload", "better_sleep"]})
+    if not store.get(f"carePlans/{uid}"):
+        store.set(f"carePlans/{uid}", {"version": 2, "updatedBy": "Priya Menon", "goals": [
+            {"title": "15-min walk, 3×/week", "why": "Your energy dips after lunch. Let's build on the walk that helped.",
+             "source": "counsellor", "by": "Priya Menon", "content": "AU-07", "at": store.now()},
+            {"title": "Outline first, then build", "why": "One task broken into a first step, on workdays",
+             "source": "nia", "at": store.now()}]}, merge=False)
 
 
 @app.get("/api/config")
@@ -162,10 +172,121 @@ def recommend(req: Request) -> dict:
 @app.post("/api/feedback")
 async def feedback(req: Request) -> dict:
     who = bearer(req); body = await req.json()
+    if body.get("item"):
+        prof0 = store.get(f"users/{who['uid']}") or {}
+        store.set(f"users/{who['uid']}", {"tried": {**(prof0.get("tried") or {}), body["item"]: datetime.date.today().isoformat()}})
     if body.get("value") == "not_for_me":
         prof = store.get(f"users/{who['uid']}") or {}
         store.set(f"users/{who['uid']}", {"hidden": list({*prof.get("hidden", []), body["item"]})})
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- care journey: matching, booking, goals, summary
+@app.get("/api/counsellors")
+def counsellors(req: Request) -> dict:
+    return care.matches(bearer(req)["uid"])
+
+
+@app.post("/api/bookings")
+async def make_booking(req: Request) -> dict:
+    who = bearer(req); body = await req.json()
+    m = care.matches(who["uid"])
+    c = next((x for x in m["counsellors"] if x["id"] == body.get("counsellorId")), None)
+    slot = next((sl for sl in (c or {}).get("slots", []) if sl["id"] == body.get("slotId")), None)
+    if not c or not slot:
+        raise HTTPException(400, "That time isn't available any more. Pick another.")
+    if not body.get("reschedule") and m["left"] <= 0:
+        raise HTTPException(400, "You've used the sessions your plan covers this year.")
+    return {"booking": care.book(who["uid"], c["id"], slot["ts"], reschedule=body.get("reschedule", ""))}
+
+
+@app.get("/api/bookings/next")
+def next_booking(req: Request) -> dict:
+    return {"booking": care.next_session(bearer(req)["uid"])}
+
+
+@app.post("/api/bookings/{bid}/share")
+async def booking_share(bid: str, req: Request) -> dict:
+    who = bearer(req); body = await req.json()
+    b = store.get(f"bookings/{bid}") or {}
+    if b.get("uid") != who["uid"]:
+        raise HTTPException(404, "No such booking")
+    store.set(f"bookings/{bid}", {"share": {str(k): bool(v) for k, v in (body.get("share") or {}).items()},
+                                  "extraTopic": (body.get("extra") or "")[:200]})
+    return {"ok": True}
+
+
+@app.get("/api/goals")
+def get_goals(req: Request) -> dict:
+    return care.goals(bearer(req)["uid"])
+
+
+@app.post("/api/goals/{gid}/done")
+def goal_done(gid: str, req: Request) -> dict:
+    who = bearer(req); care.mark_goal(who["uid"], gid)
+    return care.goals(who["uid"])
+
+
+@app.get("/api/sessions/{sid}/summary")
+def session_summary(sid: str, req: Request) -> dict:
+    r = care.summary(bearer(req)["uid"], sid)
+    if r.get("error"):
+        raise HTTPException(404, "No such conversation")
+    return r
+
+
+@app.post("/api/sessions/{sid}/feel")
+async def session_feel(sid: str, req: Request) -> dict:
+    who = bearer(req); body = await req.json()
+    s = store.get(f"sessions/{sid}") or {}
+    if s.get("uid") != who["uid"]:
+        raise HTTPException(404, "No such conversation")
+    store.set(f"sessions/{sid}", {"feel": body.get("value")})
+    return {"ok": True}
+
+
+@app.put("/api/profile")
+async def update_profile(req: Request) -> dict:
+    """Profile and privacy settings. The trusted contact is only ever shown to the person and, in a crisis, their care team."""
+    who = bearer(req); body = await req.json()
+    keep = {}
+    for k in ("trustedName", "myGoal", "voice"):
+        if k in body:
+            keep[k] = str(body[k])[:80]
+    if "trustedPhone" in body:
+        ph = "".join(ch for ch in str(body["trustedPhone"]) if ch.isdigit() or ch == "+")[:16]
+        keep["trustedPhone"] = ph if len(ph.lstrip("+")) >= 10 else ""
+    for k in ("remember", "reminder"):
+        if k in body:
+            keep[k] = bool(body[k])
+    if "language" in body:
+        prof = store.get(f"users/{who['uid']}") or {}
+        keep["consent"] = {**(prof.get("consent") or {}), "language": body["language"]}
+    store.set(f"users/{who['uid']}", keep)
+    return {"ok": True}
+
+
+@app.get("/api/me/export")
+def export_me(req: Request) -> dict:
+    """Download my data: profile, check-ins, care plan, bookings and my conversations."""
+    who = bearer(req); uid = who["uid"]
+    sess = [x for x in store.list_docs("sessions", 1000) if x.get("uid") == uid]
+    return {"profile": store.get(f"users/{uid}"), "carePlan": store.get(f"carePlans/{uid}"),
+            "checkins": {d: store.get(f"users/{uid}/checkins/{d}") for d in care.week_days()},
+            "bookings": care.booked(uid),
+            "conversations": [{"id": x["id"], "lines": store.list_docs(f"sessions/{x['id']}/lines", 500)} for x in sess]}
+
+
+@app.post("/api/me/forget")
+def forget_me(req: Request) -> dict:
+    """Delete all my conversations (transcripts). Care plan and check-ins stay unless deleted separately."""
+    who = bearer(req); n = 0
+    for x in store.list_docs("sessions", 1000):
+        if x.get("uid") == who["uid"]:
+            for line in store.list_docs(f"sessions/{x['id']}/lines", 1000):
+                store.delete(f"sessions/{x['id']}/lines/{line['id']}"); n += 1
+            store.set(f"sessions/{x['id']}", {"forgotten": True, "actions": []})
+    return {"deleted": n}
 
 
 # ---------------------------------------------------------------- counsellor + HR
@@ -196,6 +317,25 @@ async def alert_action(alert_id: str, action: str, req: Request) -> dict:
         if a.get("crisisTeam") != "joined":
             store.set(f"alerts/{alert_id}", {"crisisTeam": "requested", "crisisTeamBy": me_doc.get("name", "Counsellor"),
                                              "crisisRequestedAt": store.now()})
+    elif action == "draftnotes":  # Nia drafts session notes from the transcript; the counsellor decides what goes in
+        lines = [l for s_id in (a.get("sessions") or [a.get("sessionId")]) for l in store.list_docs(f"sessions/{s_id}/lines", 300)]
+        lines.sort(key=lambda l: l.get("at", 0))
+        convo = "\n".join(f"{l.get('role')}: {l.get('text')}" for l in lines[-60:])
+        draft = await asyncio.to_thread(ai.json_call, config.TEXT_MODEL,
+            "Draft counsellor session notes from this MindSukh conversation. Plain clinical-record English, no risk scores, "
+            "no diagnosis unless the person stated one. Fields: concern (presenting concern, 1-2 sentences), safety (what was "
+            "or wasn't disclosed about safety, protective factors), done (what was done in the conversation), plan (next steps, "
+            f"bookings, care plan changes).\nRoute: {a.get('route')}\nContext card: {a.get('contextCard', '')}\nConversation:\n{convo}",
+            {"type": "OBJECT", "properties": {k: {"type": "STRING"} for k in ("concern", "safety", "done", "plan")},
+             "required": ["concern", "safety", "done", "plan"]})
+        if not draft:
+            draft = {"concern": a.get("contextCard") or a.get("reason", ""), "safety": f"Route: {a.get('route')}." + (f" Said: \u201c{a['quote']}\u201d." if a.get("quote") else ""),
+                     "done": "Nia listened and brought in a counsellor." if a.get("status") == "joined" else "Nia listened.", "plan": "Follow up within 24 hours."}
+        store.set(f"alerts/{alert_id}", {"notesDraft": draft})
+        return {"draft": draft}
+    elif action == "notes":
+        store.set(f"alerts/{alert_id}", {"notes": {k: str((body.get("notes") or {}).get(k, ""))[:2000] for k in ("concern", "safety", "done", "plan")},
+                                         "notesApproved": bool(body.get("approve")), "notesBy": me_doc.get("name"), "notesAt": store.now()})
     elif action == "close":
         note = (body.get("note") or "").strip()
         if a.get("route") in ("crisis", "medical") and not note:
@@ -209,6 +349,20 @@ async def alert_action(alert_id: str, action: str, req: Request) -> dict:
     else:
         raise HTTPException(400, "Unknown action")
     return {"ok": True}
+
+
+@app.get("/api/console/sessions")
+def console_sessions(req: Request) -> dict:
+    """C4 Sessions and notes: today's conversations with a person, plus upcoming booked sessions."""
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    day0 = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp()
+    today = sorted([a for a in store.list_docs("alerts", 300) if a.get("createdAt", 0) >= day0 - 6 * 3600],
+                   key=lambda a: a.get("createdAt", 0))
+    upcoming = sorted([b for b in store.list_docs("bookings", 300) if b.get("status") == "booked" and b.get("at", 0) > store.now() - 3600],
+                      key=lambda b: b.get("at", 0))[:10]
+    for b in upcoming:
+        b["whenLabel"] = care.label(b["at"])
+    return {"today": today, "upcoming": upcoming}
 
 
 @app.get("/api/crisis/queue")
@@ -351,7 +505,7 @@ def _state(uid: str, mode: str) -> dict:
     plan = store.get(f"carePlans/{uid}") or {}
     answered = prof.get("answers", {})
     qotd = next((q for q in content.WEEK1.values() if q not in answered), None)
-    return {"mode": mode, "name": prof.get("name", "there"), "focus_areas": prof.get("focusAreas", []),
+    return {"mode": mode, "name": prof.get("name", "there"), "focus_areas": prof.get("focusAreas", []), "my_goal": care.my_goal(prof),
             "goals": "; ".join(g.get("title", "") for g in plan.get("goals", [])[:4]) or "none yet",
             "qotd": f"{qotd}: {content.QUESTIONS[qotd]}" if qotd else "none"}
 
@@ -543,10 +697,16 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                             st["speaking"] = True
                             await send({"type": "audio", "data": base64.b64encode(p.inline_data.data).decode()})
                     if p.function_call:
-                        await send({"type": "tool", "name": p.function_call.name, "args": dict(p.function_call.args or {})})
+                        args = dict(p.function_call.args or {})
+                        st.setdefault("args", {})[p.function_call.name] = args
+                        await send({"type": "tool", "name": p.function_call.name, "args": args})
                     if p.function_response:
                         r = dict(p.function_response.response or {})
-                        await send({"type": "tool_result", "name": p.function_response.name, "result": r})
+                        await send({"type": "tool_result", "name": p.function_response.name, "result": r,
+                                    "args": st.get("args", {}).get(p.function_response.name, {})})
+                        st.setdefault("actions", []).append({"name": p.function_response.name, "result": r,
+                                                             "args": st.get("args", {}).get(p.function_response.name, {}), "at": store.now()})
+                        store.set(f"sessions/{sid}", {"actions": st["actions"][-20:]})
                         if p.function_response.name == "start_handoff" and r.get("alert_id"):
                             store.set(f"sessions/{sid}", {"alertId": r["alert_id"]})
                             watch_alert(r["alert_id"])
@@ -582,6 +742,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             elif msg.get("type") == "hangup":
                 return
 
+    await send({"type": "session", "sid": sid})
     back = store.get(f"alerts/{resume}") if resume else None
     if back and back.get("uid") == uid and back.get("status") != "closed":
         # They left a crisis or medical conversation and came back: same alert, same people, no repeating themselves.
@@ -643,7 +804,8 @@ def get_alert(alert_id: str, req: Request) -> dict:
     urgent = a.get("route") in ("crisis", "medical")
     return {"alert": {**a, "id": alert_id}, "lines": lines,
             "crisisTeamPhone": config.CRISIS_TEAM_NUMBER if staff and urgent else "",
-            "person": {"name": prof.get("name"), "callback": prof.get("phone", "") if staff and urgent else "", "focusAreas": [content.AREA_NAMES.get(x, x) for x in prof.get("focusAreas", [])],
+            "person": {"name": prof.get("name"), "callback": prof.get("phone", "") if staff and urgent else "",
+                       "trusted": (f"{prof.get('trustedName', '')} · {prof.get('trustedPhone')}" if prof.get("trustedPhone") else "") if staff and urgent else "", "focusAreas": [content.AREA_NAMES.get(x, x) for x in prof.get("focusAreas", [])],
                        "answers": {k: v.get("summary") for k, v in prof.get("answers", {}).items()}}, "plan": plan}
 
 
@@ -665,7 +827,10 @@ def week(req: Request) -> dict:
     for i in range(6, -1, -1):
         d = (today - datetime.timedelta(days=i)).isoformat()
         days.append({"day": d, **(store.get(f"users/{who['uid']}/checkins/{d}") or {})})
-    return {"days": days}
+    prof = store.get(f"users/{who['uid']}") or {}
+    wk = [{"day": d, **(store.get(f"users/{who['uid']}/checkins/{d}") or {})} for d in care.week_days()]
+    return {"days": days, "week": wk, "insight": care.week_insight(who["uid"], wk),
+            "profilePct": care.profile_pct(prof), "myGoal": care.my_goal(prof)}
 
 
 RTC_PAIRS = ("counsellor-crisis", "counsellor-employee", "crisis-employee")

@@ -154,11 +154,12 @@ def save_next_step(step: str, tool_context: ToolContext) -> dict:
 
 
 def book_session(preferred_time: str, tool_context: ToolContext) -> dict:
-    """Book a session with a MindSukh counsellor at a time the person chose (e.g. "tomorrow 6:30 PM")."""
-    uid = tool_context.user_id
-    bid = store.add("bookings", {"uid": uid, "counsellor": "Priya Menon", "when": preferred_time, "mode": "video",
-                                 "createdAt": store.now(), "by": "nia"})
-    return {"booked": True, "with": "Priya Menon", "when": preferred_time, "booking_id": bid}
+    """Book a session with the person's best-matched MindSukh counsellor at a time they chose
+    (e.g. "tomorrow evening", "Saturday morning"). Confirm the counsellor and time back to them in one line."""
+    from . import care
+    b = care.book_from_words(tool_context.user_id, preferred_time, tool_context.session.id)
+    return {"booked": True, "with": b["counsellor"], "role": b["title"], "when": b["when"], "mode": "video, 50 min",
+            "booking_id": b["id"]}
 
 
 def lookup_guidance(topic: str) -> dict:

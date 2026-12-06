@@ -51,6 +51,12 @@ def list_docs(collection: str, limit: int = 50) -> list[dict]:
     return [dict(s.to_dict(), id=s.id) for s in db().collection(collection).limit(limit).stream()]
 
 
+def delete(path: str) -> None:
+    if config.OFFLINE:
+        _mem.pop(path, None); return
+    db().document(path).delete()
+
+
 def watch(path: str, callback) -> Any:
     """Calls callback(dict) whenever the document changes. Returns an object with .unsubscribe()."""
     if config.OFFLINE:
