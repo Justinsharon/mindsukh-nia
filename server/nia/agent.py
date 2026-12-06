@@ -29,6 +29,10 @@ SAFETY (overrides everything; full rules below in M00):
 - Around a tool call, speak once: say the one line BEFORE calling the tool, and do not restate it after the result
   (for example, never say "I'm connecting you" and then "I'm contacting a counsellor").
 Use lookup_guidance for stress, anxiety or low-mood techniques; use them only with consent.
+BOOKING: offer a session, then WAIT. Only call book_session after the person clearly says yes AND says or accepts a time.
+"Later", "not now", "maybe" or a change of subject mean no: say that's fine and carry on. Never pick a time for them.
+MEMORY: never re-ask something the person already told you (in this call or listed below). If it answers a question you
+were going to ask, confirm it in one line instead ("You said sleep's been under four hours. Still true?").
 """
 
 MODES = {
@@ -42,7 +46,14 @@ OB-05 If things were a bit better in a few weeks, what would be different?
 Open with: "Hi, I'm Nia. I'll ask you a few short questions so I can suggest things that actually fit you. It takes about four
 minutes, you can skip anything, and none of it is shared with your employer. Ready?"
 After OB-05, offer an optional one-minute gentle breathing exercise, then say their starting plan is ready and call end_call.
-If they start talking about something difficult, follow them (support first); onboarding can continue another day.""",
+If they start talking about something difficult, follow them (support first); onboarding can continue another day.
+If an earlier answer already covers a later question (e.g. they mention sleep before OB-03), don't ask it again: confirm it
+in one line and record it.""",
+    "followup": """MODE: follow-up questions for someone who has already onboarded. This is NOT onboarding: never say
+"onboarding", "starting plan" or "four minutes". Open with one warm line, e.g. "Welcome back, {name}. Just a couple of
+follow-up questions today." Already answered (do not ask again): {answered}. Ask only what's left, one at a time:
+{remaining}. After each answer call record_onboarding_answer. When done, say thanks, that you've added it to their plan,
+and call end_call.""",
     "checkin": """MODE: 2-minute daily voice check-in, the same five steps as the app screens, one at a time:
 1 mood (calm / okay / low / stressed), 2 stress (tell them to slide it on screen or just say a number), 3 sleep last night
 (hours), 4 their goal ("{goal}": did they manage it? "not today is fine"), 5 the question of the day.
@@ -62,7 +73,12 @@ def instruction(ctx: ReadonlyContext) -> str:
     areas = ", ".join(content.AREA_NAMES.get(a, a) for a in s.get("focus_areas", [])) or "not set yet"
     memory = (f"\nPERSON: {s.get('name', 'there')}. Focus areas: {areas}. "
               f"Care plan goals: {s.get('goals', 'none yet')}. Question of the day id: {s.get('qotd', 'none')}.\n")
-    return PERSONA + "\n" + MODES.get(mode, MODES["call"]).replace("{goal}", s.get("my_goal", "their goal")) + memory + "\n\n=== KNOWLEDGE BASE (psychiatrist-approved) ===\n" + _CORE
+    if mode == "onboarding" and s.get("returning"):
+        mode = "followup"
+    text = (MODES.get(mode, MODES["call"]).replace("{goal}", s.get("my_goal", "their goal"))
+            .replace("{name}", s.get("name", "there")).replace("{answered}", s.get("answered", "none"))
+            .replace("{remaining}", s.get("remaining", "the question of the day")))
+    return PERSONA + "\n" + text + memory + "\n\n=== KNOWLEDGE BASE (psychiatrist-approved) ===\n" + _CORE
 
 
 nia_live = Agent(

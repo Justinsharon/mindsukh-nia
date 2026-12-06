@@ -1,5 +1,6 @@
 """Nia's tools. Each writes to Firestore for the signed-in user (tool_context.user_id)."""
 from __future__ import annotations
+import re
 import datetime, threading
 from google.adk.tools.tool_context import ToolContext
 from . import store, content, kb, config
@@ -150,9 +151,23 @@ def save_next_step(step: str, tool_context: ToolContext) -> dict:
     return {"saved": step, "plan_version": plan["version"]}
 
 
-def book_session(preferred_time: str, tool_context: ToolContext) -> dict:
-    """Book a session with the person's best-matched MindSukh counsellor at a time they chose
-    (e.g. "tomorrow evening", "Saturday morning"). Confirm the counsellor and time back to them in one line."""
+_NOT_YES = re.compile(r"\b(later|not now|not yet|maybe|no|nope|don'?t|baad mein|abhi nahi|nahi|mat|skip)\b", re.I)
+
+
+def book_session(preferred_time: str, person_agreed: str, tool_context: ToolContext) -> dict:
+    """Book a session with the person's best-matched MindSukh counsellor. ONLY after the person has clearly said yes
+    to a session in this conversation AND said or accepted a time. Confirm the counsellor and time back in one line.
+
+    Args:
+      preferred_time: the time THEY said or accepted, e.g. "tomorrow evening", "Saturday morning". Never invent one.
+      person_agreed: their exact words agreeing to book, e.g. "yes, tomorrow evening works". "Later", "not now",
+        "maybe" or silence are not agreement: don't call this tool, ask them instead.
+    """
+    words = (person_agreed or "").strip()
+    if not words or (_NOT_YES.search(words) and not re.search(r"\b(yes|yeah|haan|ha|sure|okay|ok|book)\b", words, re.I)):
+        return {"booked": False, "reason": "The person hasn't agreed to book. Don't book; ask if they'd like a session and when."}
+    if not (preferred_time or "").strip():
+        return {"booked": False, "reason": "No time from the person yet. Ask them when suits them."}
     from . import care
     b = care.book_from_words(tool_context.user_id, preferred_time, tool_context.session.id)
     return {"booked": True, "with": b["counsellor"], "role": b["title"], "when": b["when"], "mode": "video, 50 min",

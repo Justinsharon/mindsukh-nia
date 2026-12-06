@@ -100,3 +100,16 @@ def test_group_call_signalling_and_callback_privacy():
     assert staff["person"]["callback"] == "+919876543210"
     mine = c.get(f"/api/alerts/{aid}", headers=H("emp")).json()
     assert mine["person"].get("callback", "") == "" and mine["lines"] == []
+
+
+def test_booking_needs_a_clear_yes():
+    from nia import tools
+
+    class Ctx:
+        user_id = "u-book"
+        class session:  # noqa: N801
+            id = "s-book"
+    for words in ["Later.", "not now", "maybe", "", "nahi, baad mein"]:
+        r = tools.book_session("tomorrow evening", words, Ctx())
+        assert r["booked"] is False, words
+    assert tools.book_session("", "yes please", Ctx())["booked"] is False

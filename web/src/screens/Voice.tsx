@@ -109,8 +109,11 @@ export function Call() {
 
 export function Onboarding() {
   const nav = useNavigate(); const n = useNia("onboarding"); const [typed, setTyped] = useState(false);
-  const answered = Math.max(0, ...n.tools.filter((t) => t.name === "record_onboarding_answer" && t.result).map((t) => t.result.day0_answered || 0));
-  useEffect(() => { if (n.status === "ended") nav("/ready"); }, [n.status]); // eslint-disable-line
+  const [prior, setPrior] = useState<number | null>(null); // Day-0 answers saved before this visit
+  useEffect(() => { me().then((u: any) => setPrior(Object.keys(u?.answers || {}).filter((k) => /^OB-0[1-5]$/.test(k)).length)).catch(() => setPrior(0)); }, []);
+  const returning = !!prior; // they've answered before: these are follow-up questions, not onboarding again
+  const answered = Math.max(prior || 0, ...n.tools.filter((t) => t.name === "record_onboarding_answer" && t.result).map((t) => t.result.day0_answered || 0));
+  useEffect(() => { if (n.status === "ended") nav(returning ? "/home" : "/ready"); }, [n.status]); // eslint-disable-line
   useEffect(() => { n.setMuted(typed); }, [typed]); // eslint-disable-line
   const state = n.status === "speaking" ? "speaking" : n.status === "listening" ? "listening" : "idle";
   const lastNia = [...n.lines].reverse().find((l) => l.role === "nia")?.text || "";
@@ -118,16 +121,16 @@ export function Onboarding() {
   const modes = <div className="row" role="group" aria-label="Answer by" style={{ gap: 0, background: "rgba(30,42,36,.5)", borderRadius: 99, padding: 3, border: "1px solid var(--line)" }}>
     {([[false, "Talk"], [true, "Type"]] as const).map(([v, l]) => <button key={l} className={"chip" + (typed === v ? " on" : "")} aria-pressed={typed === v} style={{ minHeight: 36, border: "none", padding: "0 14px", fontSize: 12, background: typed === v ? undefined : "transparent" }} onClick={() => setTyped(v)}>{l}</button>)}</div>;
   return <Phone bg="full">
-    <Top back="/consent" title={<span className="pill">Getting to know you</span>} right={modes} />
+    <Top back={returning ? "/home" : "/consent"} title={<span className="pill">{returning ? "Follow-up questions" : "Getting to know you"}</span>} right={modes} />
     <div className="row" style={{ justifyContent: "center", gap: 6 }} role="img" aria-label={`Question ${Math.min(answered + 1, 5)} of 5`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} style={{ width: 30, height: 5, borderRadius: 5, background: i < answered ? "var(--peach)" : "rgba(251,246,240,.3)" }} />)}</div>
     {typed && n.status !== "idle" && <div className="center small muted">Question {Math.min(answered + 1, 5)} of 5 · skip any</div>}
     <div className="mid" style={{ justifyContent: "flex-start" }}>
-      {n.status === "idle" ? <div className="glass center"><Orb size={130} /><h1 className="q" style={{ marginTop: 10 }}>Five short questions, <em>{typed ? "by typing" : "by voice"}</em></h1><p className="muted">Skip anything. None of it is shared with your employer.</p></div>
+      {n.status === "idle" ? <div className="glass center"><Orb size={130} /><h1 className="q" style={{ marginTop: 10 }}>{returning ? <>A few follow-up questions, <em>{typed ? "by typing" : "by voice"}</em></> : <>Five short questions, <em>{typed ? "by typing" : "by voice"}</em></>}</h1><p className="muted">{returning ? "Nia only asks what she doesn't know yet." : "Skip anything."} None of it is shared with your employer.</p></div>
         : <>{!typed && <div style={{ display: "grid", placeItems: "center" }}><Orb size={130} state={state} /></div>}{n.status === "mic_blocked" && <div className="err">Microphone blocked. Switch to Type above.</div>}<Lines lines={n.lines} /></>}
       {askSleep && n.status !== "idle" && <div className="glass"><div className="small">Roughly how many hours a night?</div><div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 6, marginTop: 8 }}>{["Under 5", "5–6", "6–7", "7–8", "8+"].map((h) => <button key={h} className="chip" style={{ fontSize: 13, padding: 0, minHeight: 48 }} onClick={() => n.say(`About ${h} hours a night.`)}>{h}</button>)}</div><div className="small muted" style={{ marginTop: 6 }}>Numbers are always a tap. Nia never asks you to rate yourself out loud.</div></div>}
       {!typed && <div className="glass row small"><img src={A(answered >= 3 ? "torus3.webp" : "torus2.webp")} alt="" style={{ width: 52 }} /><span><b>Your profile is {answered * 20}% complete</b><br /><span className="muted">The rest comes one question a day in your check-ins.</span></span></div>}
     </div>
-    <div className="foot">{n.status === "idle" ? <button className="btn p" onClick={n.start}>{typed ? <><Ic.chat />Start typing with Nia</> : <><Ic.mic />Start with Nia</>}</button> : <><TypeBox onSend={n.say} /><button className="link" onClick={() => { n.stop(); nav("/ready"); }}>Finish later</button></>}</div>
+    <div className="foot">{n.status === "idle" ? <button className="btn p" onClick={n.start}>{typed ? <><Ic.chat />Start typing with Nia</> : <><Ic.mic />Start with Nia</>}</button> : <><TypeBox onSend={n.say} /><button className="link" onClick={() => { n.stop(); nav(returning ? "/home" : "/ready"); }}>Finish later</button></>}</div>
   </Phone>;
 }
 

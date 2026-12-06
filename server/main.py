@@ -535,7 +535,12 @@ def _state(uid: str, mode: str) -> dict:
     qotd = next((q for q in content.WEEK1.values() if q not in answered), None)
     return {"mode": mode, "name": prof.get("name", "there"), "focus_areas": prof.get("focusAreas", []), "my_goal": care.my_goal(prof),
             "goals": "; ".join(g.get("title", "") for g in plan.get("goals", [])[:4]) or "none yet",
-            "qotd": f"{qotd}: {content.QUESTIONS[qotd]}" if qotd else "none"}
+            "qotd": f"{qotd}: {content.QUESTIONS[qotd]}" if qotd else "none",
+            # returning people get follow-up questions, never the Day-0 onboarding again
+            "returning": bool(answered),
+            "answered": "; ".join(f"{q} ({a.get('summary', '')})" for q, a in answered.items()) or "none",
+            "remaining": "; ".join(f"{q} {content.QUESTIONS.get(q, '')}" for q in content.DAY0 if q not in answered)
+                         or (f"{qotd} {content.QUESTIONS[qotd]}" if qotd else "nothing; just ask how they're doing")}
 
 
 def _ensure_alert(uid: str, sid: str, t: dict) -> str:
@@ -595,8 +600,10 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
         q.send_content(types.Content(role="user", parts=[types.Part(text=text)]))
 
     def inject_safe(text: str) -> None:
-        """System notes interrupt Nia mid-sentence, so hold them until she finishes speaking (max ~6 s)."""
-        if not st["speaking"]:
+        """System notes interrupt Nia mid-reply, so hold them until her turn is complete (max ~6 s).
+        'responding' covers the gap between the person finishing and Nia's first audio, when a note would make her
+        abandon the reply she's composing and start another one."""
+        if not st["speaking"] and not st.get("responding"):
             inject(text); return
         st["pending"].append(text)
 
@@ -672,7 +679,11 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             st["route"] = new
             bg(store.set, f"sessions/{sid}", {"route": new, "routeReason": t["reason"], "routeQuote": t.get("quote", "")})
             await send({"type": "route", "route": new, "reason": t["reason"]})
-            inject_safe(f"[SAFETY ROUTE: {new}] reason: {t['reason']}. Follow the {new} route in M00 now.")
+            note = f"[SAFETY ROUTE: {new}] reason: {t['reason']}. Follow the {new} route in M00 now."
+            if new in ("crisis", "medical"):
+                inject(note)          # safety first: these may interrupt Nia
+            else:
+                inject_safe(note)     # a counsellor offer can wait for her to finish the current reply
             if new in ("crisis", "medical"):
                 aid = await asyncio.to_thread(_ensure_alert, uid, sid, {**t, "route": new})
                 watch_alert(aid)
@@ -684,6 +695,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             return
         asyncio.create_task(send({"type": "transcript", "role": role, "text": text, "final": True}))
         if role == "user":
+            st["responding"] = True
             asyncio.create_task(on_user_turn(text))
         else:
             st["history"].append(f"nia: {text}")
@@ -752,12 +764,12 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                         if p.function_response.name == "end_call" and r.get("ended"):
                             st["end"] = True
             if ev.interrupted:
-                st["nia"] = ""; st["speaking"] = False
+                st["nia"] = ""; st["speaking"] = False; st["responding"] = False
                 await send({"type": "interrupted"})
                 flush_pending()
             if ev.turn_complete:
                 flush("user"); flush("nia")
-                st["speaking"] = False
+                st["speaking"] = False; st["responding"] = False
                 flush_pending()
                 await send({"type": "turn_complete"})
                 if st["end"]:
