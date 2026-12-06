@@ -1,6 +1,6 @@
 # Kintsugi DAM — groundwork for MindSukh's own voice model (research only)
 
-**Status: optional shadow mode, off by default.** `voice/` hosts DAM as a private Cloud Run service. When `VOICE_RESEARCH=true`, people who opted in have about 30 seconds of one call scored in memory; the result is shown only to their counsellor as a research signal (see `DATA_PROTOCOL.md` §6). The scripts in this folder are for offline evaluation and fine-tuning.
+**Status: optional shadow mode, off by default.** `voice/` hosts DAM as a private Cloud Run service. When `VOICE_RESEARCH=true`, people who opted in have every ~30 seconds of their voice scored in memory, in onboarding, voice check-ins and calls; the result is shown only to their counsellor as a research signal (see `DATA_PROTOCOL.md` §6). The scripts in this folder are for offline evaluation and fine-tuning.
 
 ## Why it's here
 Live today, Nia uses **Gemini Flash** to describe *how* someone sounds in plain words ("tired, speaking slowly") for the counsellor's context card. It's consent-gated, the audio is analysed in memory and never stored, and it never produces a number.

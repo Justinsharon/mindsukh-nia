@@ -12,7 +12,7 @@ APP_SA="${APP_SA:-$SA}"
 
 echo "Building and deploying mindsukh-voice (the image bakes in the 736 MB DAM checkpoint; first build ~10 min)…"
 gcloud run deploy mindsukh-voice --project "$PROJECT" --region "$REGION" --source voice \
-  --no-allow-unauthenticated --cpu 2 --memory 4Gi --min-instances 0 --max-instances 1 \
+  --no-allow-unauthenticated --cpu 2 --memory 4Gi --min-instances 0 --max-instances 2 \
   --concurrency 1 --timeout 300 --cpu-boost --quiet
 
 URL=$(gcloud run services describe mindsukh-voice --project "$PROJECT" --region "$REGION" --format='value(status.url)')

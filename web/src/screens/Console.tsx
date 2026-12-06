@@ -183,7 +183,8 @@ export function Notes() {
         {d && !d.today?.length && <tr><td>No handoffs today yet.</td></tr>}</tbody></table>
         <div className="k" style={{ marginTop: 18 }}>Upcoming sessions</div><table className="t"><tbody>
         {(d?.upcoming || []).map((b: any) => <tr key={b.id}><td>{b.whenLabel}</td><td><b>{b.counsellor}</b> · video, {b.mins || 50} min</td><td>{b.by === "nia" ? "Booked by Nia" : "Booked by employee"}</td></tr>)}
-        {d && !d.upcoming?.length && <tr><td>No sessions booked.</td></tr>}</tbody></table></section>
+        {d && !d.upcoming?.length && <tr><td>No sessions booked.</td></tr>}</tbody></table>
+        <VoiceCaseload /></section>
       <section className="panel">{!a ? <p>Pick a conversation on the left.</p> : <>
         <div className="k">Handoff notes · {a.name} · {t(a.createdAt)}</div>
         {!n ? <><p style={{ color: "#3B463F" }}>Nia can draft notes from the transcript and her context card. Nothing goes in the record until you approve it.</p><button className="btn p" disabled={busy} onClick={draft}>{busy ? "Drafting…" : "Draft notes with Nia"}</button></>
@@ -247,5 +248,32 @@ function VoiceResearch({ v }: { v: any }) {
       Shadow mode, from {v.seconds ?? 30} s of their speech. {english ? "" : "This person talks in Hindi or a mix: the model is English-trained and unvalidated here, so treat this with extra caution. "}
       A screening signal to inform your own assessment, never a diagnosis. Not shown to the person or their employer. Audio was not stored.
     </div>
+    {v.history?.length > 1 && <VoiceHistory h={v.history} />}
   </div>;
+}
+
+const MODE: Record<string, string> = { onboarding: "Onboarding", checkin: "Voice check-in", call: "Nia call" };
+const band = (n: number) => ["·", "↑", "↑↑", "↑↑↑"][n] ?? "·";
+function VoiceHistory({ h }: { h: any[] }) {
+  const day = (x: number) => new Date(x * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return <table className="t" style={{ marginTop: 10 }}><tbody>
+    <tr><td><b>Conversation</b></td><td><b>Depression</b></td><td><b>Anxiety</b></td><td><b>Clips</b></td></tr>
+    {h.map((c) => <tr key={c.sessionId}><td>{day(c.at)} · {MODE[c.mode] || c.mode}</td><td>{band(c.depression)}</td><td>{band(c.anxiety)}</td><td>{c.clips}</td></tr>)}
+  </tbody></table>;
+}
+
+/** Caseload view: everyone who opted in to voice research, highest signal first. Counsellors only. */
+function VoiceCaseload() {
+  const [d] = useEvery(() => api("/api/console/voice"), 30000);
+  if (!d?.people?.length) return null;
+  return <>
+    <div className="k" style={{ marginTop: 18 }}>Voice research · Kintsugi DAM · opted-in people</div>
+    <table className="t"><tbody>
+      <tr><td><b>Person</b></td><td><b>Latest</b></td><td><b>Conversations</b></td></tr>
+      {d.people.map((p: any) => <tr key={p.uid}><td><b>{p.name}</b></td>
+        <td>Dep {band(p.depression)} · Anx {band(p.anxiety)}</td>
+        <td>{p.history.map((c: any) => MODE[c.mode] || c.mode).slice(0, 4).join(", ")}</td></tr>)}
+    </tbody></table>
+    <div style={{ fontSize: 12, color: "#56615A", marginTop: 6 }}>↑ = higher PHQ-9 / GAD-7 range from voice. A research signal for your judgement, not a diagnosis; English-trained, unvalidated for Hindi and Hinglish.</div>
+  </>;
 }

@@ -152,3 +152,22 @@ def test_voice_research_is_counsellor_only_and_forgettable():
     assert emp.get("voiceResearch") is None and "depression" not in str(emp)
     assert cou["voiceResearch"]["depression"] == 1
     assert voice_research.forget("emp-vr") == 1 and voice_research.for_sessions(["s-vr"]) is None
+
+
+def test_voice_research_history_across_modes():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import store, voice_research
+    store.set("users/emp-h", {"role": "employee", "name": "Rohan"}); store.set("users/couns-h", {"role": "counsellor"})
+    voice_research.save("emp-h", "onb1", {"depression": 0, "anxiety": 1}, "mixed", "onboarding", 1)
+    voice_research.save("emp-h", "chk1", {"depression": 1, "anxiety": 1}, "mixed", "checkin", 1)
+    voice_research.save("emp-h", "call1", {"depression": 2, "anxiety": 0}, "mixed", "call", 1)
+    voice_research.save("emp-h", "call1", {"depression": 1, "anxiety": 3}, "mixed", "call", 2)
+    r = voice_research.for_person("emp-h")
+    assert {h["mode"] for h in r["history"]} == {"onboarding", "checkin", "call"}
+    call = next(h for h in r["history"] if h["sessionId"] == "call1")
+    assert call["clips"] == 2 and call["depression"] == 2 and call["anxiety"] == 3   # highest band per conversation
+    c = TestClient(main.app)
+    assert c.get("/api/console/voice", headers={"Authorization": "Bearer dev:emp-h"}).status_code == 403
+    people = c.get("/api/console/voice", headers={"Authorization": "Bearer dev:couns-h"}).json()["people"]
+    assert any(p["uid"] == "emp-h" for p in people)

@@ -16,6 +16,7 @@ from nia import ai, care, config, content, insights, jobs, store, triage, voice_
 from nia.agent import nia_live, nia_text, nia_text_plain
 
 log = logging.getLogger("mindsukh")
+_BG: set = set()  # background tasks that must outlive a request (e.g. scoring the last clip of a call)
 logging.basicConfig(level=logging.INFO)
 APP = "mindsukh"
 sessions = InMemorySessionService()
@@ -396,6 +397,20 @@ def console_sessions(req: Request) -> dict:
     return {"today": today, "upcoming": upcoming}
 
 
+@app.get("/api/console/voice")
+def console_voice(req: Request) -> dict:
+    """Voice research (Kintsugi DAM, shadow mode) across the caseload: counsellors only, opted-in people only."""
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    uids = sorted({d.get("uid") for d in store.list_docs("voiceResearch", 5000) if d.get("uid")})
+    people = []
+    for uid in uids:
+        r = voice_research.for_person(uid, limit=8)
+        if r:
+            people.append({"uid": uid, "name": (store.get(f"users/{uid}") or {}).get("name", "Employee"), **r})
+    people.sort(key=lambda p: (-max(p.get("depression", 0), p.get("anxiety", 0)), -p.get("at", 0)))
+    return {"people": people}
+
+
 @app.get("/api/crisis/queue")
 def crisis_queue(req: Request) -> dict:
     """Crisis team standby screen: alerts where a counsellor (or the 60 s timeout) asked for the crisis team."""
@@ -586,9 +601,9 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
     send_lock = asyncio.Lock()
     st: dict[str, Any] = {"route": "support", "user": "", "nia": "", "history": [], "alert": None, "watch": None,
                           "joined": False, "end": False, "pcm": bytearray(), "tones": 0,
-                          "speaking": False, "pending": [], "crisis_team": False, "rpcm": bytearray(), "rdone": False}
+                          "speaking": False, "pending": [], "crisis_team": False, "rpcm": bytearray(), "rclips": 0}
     tone_ok = config.VOICE_TONE and (store.get(f"users/{uid}") or {}).get("consent", {}).get("voiceTone", True)
-    research_ok = voice_research.enabled_for(uid)  # Kintsugi DAM shadow mode: opted-in people only, one clip per call
+    research_ok = voice_research.enabled_for(uid)  # Kintsugi DAM shadow mode: opted-in people only, every voice mode
 
     async def analyse_tone(clip: bytes) -> None:
         """Gemini Flash reads HOW the person sounds from ~25 s of audio. In memory only; raw audio is never stored.
@@ -605,12 +620,12 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                 store.set(f"alerts/{aid}", {"tone": tone})
         await asyncio.to_thread(save)
 
-    async def research_clip(clip: bytes) -> None:
+    async def research_clip(clip: bytes, idx: int) -> None:
         """Shadow mode: score in the private service, keep only the result, for counsellors. Never touches the call."""
         res = await asyncio.to_thread(voice_research.score, clip)
         if res:
             lang = ((store.get(f"users/{uid}") or {}).get("consent") or {}).get("language", "mixed")
-            await asyncio.to_thread(voice_research.save, uid, sid, res, lang)
+            await asyncio.to_thread(voice_research.save, uid, sid, res, lang, mode, idx)
 
     async def send(obj: dict) -> None:
         async with send_lock:
@@ -809,11 +824,11 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             if msg.get("type") == "audio" and not st["joined"]:
                 pcm = base64.b64decode(msg["data"])
                 q.send_realtime(types.Blob(data=pcm, mime_type="audio/pcm;rate=16000"))
-                if research_ok and not st["rdone"]:
+                if research_ok and st["rclips"] < voice_research.MAX_CLIPS:
                     st["rpcm"] += pcm
                     if len(st["rpcm"]) >= 16000 * 2 * voice_research.CLIP_SECONDS:
-                        clip = bytes(st["rpcm"]); st["rpcm"] = bytearray(); st["rdone"] = True
-                        asyncio.create_task(research_clip(clip))
+                        clip = bytes(st["rpcm"]); st["rpcm"] = bytearray(); st["rclips"] += 1
+                        asyncio.create_task(research_clip(clip, st["rclips"]))
                 if tone_ok and st["tones"] < 3:
                     st["pcm"] += pcm
                     if len(st["pcm"]) >= 16000 * 2 * 25:  # ~25 s of 16 kHz 16-bit mono
@@ -852,6 +867,11 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
         q.close()
         if st["watch"]:
             st["watch"].unsubscribe()
+        if research_ok and len(st["rpcm"]) >= 16000 * 2 * voice_research.MIN_TAIL_SECONDS and st["rclips"] < voice_research.MAX_CLIPS:
+            # short conversations (a 2-minute check-in) still get scored on what's left at the end
+            tail, idx = bytes(st["rpcm"]), st["rclips"] + 1
+            t = asyncio.get_running_loop().create_task(research_clip(tail, idx))
+            _BG.add(t); t.add_done_callback(_BG.discard)  # hold a reference so it finishes after the socket closes
         st["pcm"] = bytearray(); st["rpcm"] = bytearray(); st["end"] = True
         store.set(f"sessions/{sid}", {"endedAt": store.now()})
         if st["alert"] and st["route"] in ("crisis", "medical"):
@@ -886,7 +906,7 @@ def get_alert(alert_id: str, req: Request) -> dict:
     plan = (store.get(f"carePlans/{a['uid']}") or {}) if staff else {}
     urgent = a.get("route") in ("crisis", "medical")
     counsellor = role_of(who["uid"]) == "counsellor"
-    research = voice_research.for_sessions(a.get("sessions") or [a.get("sessionId")]) if counsellor else None
+    research = voice_research.for_person(a["uid"], a.get("sessions") or [a.get("sessionId")]) if counsellor else None
     return {"alert": {**a, "id": alert_id}, "lines": lines, "voiceResearch": research,
             "crisisTeamPhone": config.CRISIS_TEAM_NUMBER if staff and urgent else "",
             "person": {"name": prof.get("name"), "callback": prof.get("phone", "") if staff and urgent else "",
