@@ -200,3 +200,66 @@ def test_backstop_reads_devanagari_and_end_everything():
     assert triage.triage("मैं मरना चाहता हूं", [])["route"] == "crisis"
     assert triage.triage("यार, मुझसे नहीं हो रहा है। मैं सब कुछ खत्म करना चाहता हूं।", [])["phrase"]   # the demo line
     assert triage.triage("I want to end everything", [])["phrase"] == "end everything"
+
+
+def _days(n):
+    import datetime
+    return [(datetime.date.today() - datetime.timedelta(days=i)).isoformat() for i in range(n)]
+
+
+def test_early_signs_and_gentle_card_only_for_the_person():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import store, journey
+    store.set("users/emp-s", {"role": "employee", "name": "Rohan", "consent": {"language": "en"}}); store.set("users/couns-s", {"role": "counsellor", "name": "Priya Menon"})
+    for d in _days(3):
+        store.set(f"users/emp-s/checkins/{d}", {"mood": "stressed", "stress": 9, "sleep": "under5"})
+    ids = {s["id"] for s in journey.signs("emp-s")}
+    assert {"sleep", "stress"} <= ids
+    c = TestClient(main.app); co = {"Authorization": "Bearer dev:couns-s"}
+    assert c.get("/api/console/signs", headers={"Authorization": "Bearer dev:emp-s"}).status_code == 403
+    assert any(p["uid"] == "emp-s" for p in c.get("/api/console/signs", headers=co).json()["people"])
+    assert c.post("/api/console/signs/emp-s/ask", headers=co).status_code == 200
+    n = c.get("/api/nudges", headers={"Authorization": "Bearer dev:emp-s"}).json()["nudge"]
+    assert n["kind"] == "care" and n["cta"] == "/call" and "score" not in n["text"].lower()
+
+
+def test_followup_after_crisis_and_worse_pages_a_person():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import store
+    store.set("users/emp-f", {"role": "employee", "name": "Rohan", "consent": {}}); store.set("users/couns-f", {"role": "counsellor", "name": "Priya Menon"})
+    store.set("alerts/al-f", {"uid": "emp-f", "name": "Rohan", "route": "crisis", "status": "joined", "createdAt": 1})
+    c = TestClient(main.app); co = {"Authorization": "Bearer dev:couns-f"}; me = {"Authorization": "Bearer dev:emp-f"}
+    assert c.post("/api/alerts/al-f/close", json={"note": "safe, Priya follows up"}, headers=co).status_code == 200
+    f = c.get("/api/me/followup", headers=me).json()["followup"]
+    assert [s["id"] for s in f["steps"]] == ["h24", "call", "d7"]
+    before = len([a for a in store.list_docs("alerts", 500) if a.get("uid") == "emp-f" and a.get("by") == "followup"])
+    assert c.post(f"/api/me/followup/{f['id']}", json={"feel": "worse"}, headers=me).status_code == 200
+    after = len([a for a in store.list_docs("alerts", 500) if a.get("uid") == "emp-f" and a.get("by") == "followup"])
+    assert after == before + 1                                   # "worse" becomes a person request, never a silent row
+    for step in ("call", "d7"):
+        assert c.post(f"/api/console/followup/{f['id']}/{step}", headers=co).status_code == 200
+    assert c.get("/api/me/followup", headers=me).json()["followup"] is None
+
+
+def test_progress_support_record_and_patterns_are_safe():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import store, jobs
+    store.set("users/emp-g", {"role": "employee", "name": "Asha", "consent": {}})
+    for i, d in enumerate(_days(28)):
+        store.set(f"users/emp-g/checkins/{d}", {"mood": "calm", "stress": 3 if i < 14 else 8, "sleep": "7-8" if i < 7 else "under5", "goalDone": "yes" if i % 2 else "no"})
+    c = TestClient(main.app); me = {"Authorization": "Bearer dev:emp-g"}
+    p = c.get("/api/me/progress", headers=me).json()
+    assert p["sleep"]["now"] > p["sleep"]["then"] and p["stress"]["now"] < p["stress"]["then"]
+    store.set("users/couns-g", {"role": "counsellor", "name": "Priya Menon"})
+    assert c.post("/api/console/support/emp-g", json={"kind": "down", "to": "fortnightly", "text": "4 good weeks"}, headers={"Authorization": "Bearer dev:couns-g"}).status_code == 200
+    assert c.get("/api/me/support", headers=me).json()["suggestion"]["kind"] == "down"
+    assert c.post("/api/me/support", json={"accept": True}, headers=me).json()["ok"]
+    r = c.get("/api/me/record", headers=me).json()
+    assert r["checkins"] == 28 and "score" not in str(r).lower()
+    assert c.get("/api/hr/patterns", headers=me).status_code == 403
+    assert jobs._index([{"mood": "calm", "sleep": "8plus"}]) is not None   # calm and 8+ used to be dropped
+    assert c.post("/api/me/forget", json={"all": True}, headers=me).status_code == 200
+    assert c.get("/api/me/record", headers=me).json()["checkins"] == 0

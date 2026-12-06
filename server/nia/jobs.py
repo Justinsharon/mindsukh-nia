@@ -8,8 +8,8 @@ import datetime, hashlib, logging, statistics
 from . import config, store
 
 log = logging.getLogger("mindsukh.jobs")
-MOOD = {"low": 1, "stressed": 2, "okay": 3, "good": 4, "great": 5}
-SLEEP = {"under5": 4.5, "5-6": 5.5, "6-7": 6.5, "7-8": 7.5, "over8": 8.5}
+MOOD = {"low": 1, "stressed": 2, "okay": 3, "calm": 4, "good": 4, "great": 5}
+SLEEP = {"under5": 4.5, "5-6": 5.5, "6-7": 6.5, "7-8": 7.5, "8plus": 8.5, "over8": 8.5}  # the app sends 8plus
 
 
 def _pid(uid: str) -> str:  # pseudonymous id: BigQuery never sees Firebase uids
@@ -141,4 +141,6 @@ def daily() -> dict:
             store.set(f"users/{u['id']}/nudges/today", {"day": today.isoformat(), "dismissed": False,
                       "text": "Haven't seen you for a couple of days. A 30-second check-in, whenever you like?"}, merge=False)
             nudged += 1
-    return {"ok": True, "followUps": follow, "nudges": nudged}
+    from . import journey
+    signs = journey.run_signs()  # early signs for counsellors (draft rules, awaiting clinical sign-off)
+    return {"ok": True, "followUps": follow, "nudges": nudged, "signs": signs}

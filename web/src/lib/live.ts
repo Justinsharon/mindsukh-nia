@@ -29,7 +29,7 @@ let workletUrl = "";
 const LEAD = 0.12; // seconds of audio buffered before Nia starts a new stretch of speech, to absorb network jitter
 
 /** Live voice session with Nia over /ws/nia (16 kHz mic up, 24 kHz audio down). */
-export function useNia(mode: "onboarding" | "call" | "checkin", resume = "") {
+export function useNia(mode: "onboarding" | "call" | "checkin", resume = "", fresh = false) {
   const [status, setStatus] = useState<"idle" | "connecting" | "listening" | "speaking" | "ended" | "error" | "mic_blocked">("idle");
   const [lines, setLines] = useState<Line[]>([]);
   const [route, setRoute] = useState<Route>("support");
@@ -87,7 +87,7 @@ export function useNia(mode: "onboarding" | "call" | "checkin", resume = "") {
     micP.catch(() => {}); pendingMic.current = micP; // asked now, in parallel with connecting, so the permission prompt doesn't land mid-greeting
     const t = await token();
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const sock = new WebSocket(`${proto}//${location.host}/ws/nia?mode=${mode}${resume ? `&resume=${encodeURIComponent(resume)}` : ""}&token=${encodeURIComponent(t || "")}`);
+    const sock = new WebSocket(`${proto}//${location.host}/ws/nia?mode=${mode}${resume ? `&resume=${encodeURIComponent(resume)}` : ""}${fresh ? "&fresh=1" : ""}&token=${encodeURIComponent(t || "")}`);
     ws.current = sock;
     sock.onmessage = (e) => {
       const m = JSON.parse(e.data);
@@ -131,7 +131,7 @@ export function useNia(mode: "onboarding" | "call" | "checkin", resume = "") {
         };
       }
     };
-  }, [mode, stop, resume]);
+  }, [mode, stop, resume, fresh]);
 
   const say = useCallback((text: string) => { ws.current?.send(JSON.stringify({ type: "text", text })); setLines((p) => [...p, { role: "user", text, final: true }]); }, []);
 

@@ -65,7 +65,10 @@ screen moves on. Then reflect in a few words and ask the next one. At the end su
 recommend_content, say goodbye and call end_call.
 """,
     "call": """MODE: open conversation. Listen first. Follow M01 and the pathway guidance. Offer to save one agreed next step
-(save_next_step) or offer a session when it fits (see BOOKING). If they ask for a person, call start_handoff(route="counsellor").""",
+(save_next_step) or offer a session when it fits (see BOOKING). If they ask for a person, call start_handoff(route="counsellor").
+CONTINUITY: if LAST TIME is not "none", open with one gentle line that picks up from it (e.g. "Last time sleep was rough
+before the release. How have the nights been since?"), then follow their lead. If they want to start fresh or talk about
+something else, drop it and never bring it up again in this call.""",
     "chat": """MODE: typed chat. Same Nia, slightly longer replies are fine, still one question at a time.""",
 }
 
@@ -75,7 +78,8 @@ def instruction(ctx: ReadonlyContext) -> str:
     mode = s.get("mode", "call")
     areas = ", ".join(content.AREA_NAMES.get(a, a) for a in s.get("focus_areas", [])) or "not set yet"
     memory = (f"\nPERSON: {s.get('name', 'there')}. Focus areas: {areas}. "
-              f"Care plan goals: {s.get('goals', 'none yet')}. Question of the day id: {s.get('qotd', 'none')}.\n")
+              f"Care plan goals: {s.get('goals', 'none yet')}. Question of the day id: {s.get('qotd', 'none')}.\n"
+              f"LAST TIME (their previous call, kept only because they left 'Nia remembers' on): {s.get('last_time', 'none')}\n")
     if mode == "onboarding" and s.get("returning"):
         mode = "followup"
     text = (MODES.get(mode, MODES["call"]).replace("{goal}", s.get("my_goal", "their goal"))

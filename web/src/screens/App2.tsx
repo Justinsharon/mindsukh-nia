@@ -19,7 +19,8 @@ export function ComeBack() {
 }
 
 export function Home() {
-  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null);
+  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null); const [fu, setFu] = useState<any>(null);
+  useEffect(() => { api("/api/me/followup").then((r) => setFu(r.followup)).catch(() => {}); }, []);
   useEffect(() => { api("/api/me/open-crisis").then((r: any) => { if (r.alertId && sessionStorage.getItem("ms_comeback_skip") !== r.alertId) nav(`/comeback?id=${encodeURIComponent(r.alertId)}&c=${encodeURIComponent(r.counsellor || "")}`); }).catch(() => {}); }, []); // eslint-disable-line
   useEffect(() => { me().then(setU); api("/api/recommend").then(setRec).catch(() => {}); api("/api/nudges").then((r) => setNudge(r.nudge)).catch(() => {}); }, []);
   const hour = new Date().getHours(); const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -28,13 +29,19 @@ export function Home() {
     <Top title="" right={<Link to="/me" className="icb" aria-label="Your profile" style={{ fontFamily: "var(--serif)", fontSize: 18 }}>{u?.name?.[0] || "·"}</Link>} />
     <div style={{ padding: "0 22px 10px" }}><div className="eyebrow">{greet}{u ? `, ${u.name}` : ""}</div><h1 className="serif" style={{ fontSize: 32, lineHeight: 1.08, margin: "6px 0 0" }}>How are you <em>really</em> feeling?</h1></div>
     <div className="scroll tiles">
-      {nudge && <div className="glass row span" role="status"><div className="grow small">{nudge.text}</div><button className="pill" onClick={() => { setNudge(null); api("/api/nudges/dismiss", {}).catch(() => {}); }}>Not now</button></div>}
-      <div className="glass row span"><Link to="/call" aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
+      {fu && <Link className="glass row span" to="/followup" style={{ textDecoration: "none", borderColor: "rgba(244,196,161,.45)" }}><Orb size={52} state="speaking" /><div className="grow"><div className="eyebrow">Checking in</div><b>How are you today?</b><div className="small muted">{(fu.counsellor || "Your counsellor").split(" ")[0]} and Nia wanted to see how you're doing</div></div><Ic.send /></Link>}
+      {nudge && nudge.kind !== "care" && <div className="glass row span" role="status"><div className="grow small">{nudge.text}</div><button className="pill" onClick={() => { setNudge(null); api("/api/nudges/dismiss", {}).catch(() => {}); }}>Not now</button></div>}
+      {nudge?.kind === "care" ? <div className="glass row span" role="status"><Link to={nudge.cta || "/call"} aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
+        <div className="grow"><div className="serif" style={{ fontSize: 20 }}>{nudge.cta === "/match" ? <>Someone can see you <em>sooner</em></> : <>Want to talk it <em>through?</em></>}</div><div className="small muted">{nudge.text}</div>
+          <div className="row" style={{ marginTop: 8 }}><Link className="btn p grow" style={{ minHeight: 48 }} to={nudge.cta || "/call"}>{nudge.cta === "/match" ? "Pick a time" : <><Ic.mic />Talk</>}</Link><button className="btn s grow" style={{ minHeight: 48 }} onClick={() => { setNudge(null); api("/api/nudges/dismiss", {}).catch(() => {}); }}>Later</button></div>
+          <details className="small muted" style={{ marginTop: 8 }}><summary style={{ cursor: "pointer" }}>Why am I seeing this?</summary>{nudge.why}</details></div></div>
+      : <div className="glass row span"><Link to="/call" aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
         <div className="grow"><div className="serif" style={{ fontSize: 20 }}>Talk it through with <em>Nia</em></div><div className="small muted">Hindi &amp; English · private</div>
-          <div className="row" style={{ marginTop: 8 }}><Link className="btn p grow" style={{ minHeight: 48 }} to="/call"><Ic.mic />Talk</Link><Link className="btn s grow" style={{ minHeight: 48 }} to="/chat"><Ic.chat />Chat</Link></div></div></div>
+          <div className="row" style={{ marginTop: 8 }}><Link className="btn p grow" style={{ minHeight: 48 }} to="/call"><Ic.mic />Talk</Link><Link className="btn s grow" style={{ minHeight: 48 }} to="/chat"><Ic.chat />Chat</Link></div></div></div>}
       <Link className="glass row" to="/checkin" style={{ textDecoration: "none" }}><img src={A("pb_okay.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>Today's 2-minute check-in</b><div className="small muted">Mood, stress, sleep, your goal and one question</div></div></Link>
       {top && <Link className="glass row" to={`/play/${top.id}`} style={{ textDecoration: "none" }}><img src={A(COVERS[top.cover])} alt="" style={{ width: 52, height: 52, borderRadius: 14 }} /><div className="grow"><div className="eyebrow">One thing for tonight</div><b>{top.title}</b> <span className="muted">· {top.mins} min</span><div className="small muted">{top.why}</div></div></Link>}
       <Link className="glass row" to="/week" style={{ textDecoration: "none" }}><div className="grow"><b>Your week</b><div className="small muted">See how this week has felt</div></div><Ic.send /></Link>
+      <Link className="glass row" to="/progress" style={{ textDecoration: "none" }}><div className="grow"><b>Your progress</b><div className="small muted">30 days, in your own check-ins</div></div><Ic.send /></Link>
     </div>
     <Dock on="home" />
   </Phone>;

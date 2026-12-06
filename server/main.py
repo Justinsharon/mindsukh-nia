@@ -12,7 +12,7 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
-from nia import ai, care, config, content, insights, jobs, store, triage, voice_research
+from nia import ai, care, config, content, insights, jobs, journey, store, triage, voice_research
 from nia.agent import nia_live, nia_text, nia_text_plain
 
 log = logging.getLogger("mindsukh")
@@ -309,7 +309,7 @@ def export_me(req: Request) -> dict:
 
 
 @app.post("/api/me/forget")
-def forget_me(req: Request) -> dict:
+async def forget_me(req: Request) -> dict:
     """Delete all my conversations (transcripts). Care plan and check-ins stay unless deleted separately."""
     who = bearer(req); n = 0
     for x in store.list_docs("sessions", 1000):
@@ -322,6 +322,12 @@ def forget_me(req: Request) -> dict:
         if e.get("uid") == who["uid"]:
             store.delete(f"safetyEvents/{e['id']}"); n += 1
     store.delete(f"personSummaries/{who['uid']}")
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    if body.get("all"):  # "Delete everything": check-ins, Nia's recap, goals progress, signs and follow-ups too
+        n += journey.forget_everything(who["uid"])
     return {"deleted": n}
 
 
@@ -378,6 +384,7 @@ async def alert_action(alert_id: str, action: str, req: Request) -> dict:
             raise HTTPException(400, "Add a short note before closing a crisis or medical alert")
         store.set(f"alerts/{alert_id}", {"status": "closed", "closedAt": store.now(), "closeNote": note[:500],
                                          "closedBy": me_doc.get("name", "Counsellor"), "followUpDue": store.now() + 24 * 3600})
+        journey.open_followup({**a, "id": alert_id}, me_doc.get("name", "Counsellor"))  # 24 h check-in, counsellor call, day-7 review
         if a.get("route") in ("crisis", "medical", "counsellor") and a.get("uid"):
             store.add("bookings", {"uid": a["uid"], "counsellor": me_doc.get("name", "Priya Menon"), "status": "proposed",
                                    "reason": "Follow-up after today's conversation", "createdAt": store.now(),
@@ -530,6 +537,9 @@ async def update_plan(uid: str, req: Request) -> dict:
     for k in ("focusAreas", "exclusions"):
         if k in body:
             plan[k] = body[k]
+    if isinstance(body.get("playbook"), dict):  # the person's rough-week plan, written with them in session
+        plan["playbook"] = {**{k: str(body["playbook"].get(k, ""))[:300] for k in ("signs", "plan", "who")},
+                            "by": me_doc.get("name", "Counsellor"), "at": store.now()}
     plan["version"] = plan.get("version", 0) + 1
     plan.setdefault("history", []).append({"v": plan["version"], "by": me_doc.get("name"), "at": store.now(), "note": body.get("note", "")})
     plan["updatedBy"] = me_doc.get("name", "counsellor")
@@ -591,6 +601,109 @@ def dismiss_nudge(req: Request) -> dict:
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- the record, working for the person (22–28, C6–C8, H4)
+@app.get("/api/me/memory")
+def my_memory(req: Request) -> dict:
+    prof = store.get(f"users/{bearer(req)['uid']}") or {}
+    r = prof.get("recap") or {}
+    on = prof.get("remember", True) and store.now() - r.get("at", 0) < 30 * 24 * 3600
+    return {"remember": prof.get("remember", True), "tags": r.get("tags", []) if on else [], "since": care.short(r["at"]) if on and r.get("at") else ""}
+
+
+@app.get("/api/me/progress")
+def my_progress(req: Request) -> dict:
+    return journey.progress(bearer(req)["uid"])
+
+
+@app.get("/api/me/playbook")
+def my_playbook(req: Request) -> dict:
+    return journey.playbook(bearer(req)["uid"])
+
+
+@app.get("/api/me/support")
+def my_support(req: Request) -> dict:
+    return journey.my_support(bearer(req)["uid"])
+
+
+@app.post("/api/me/support")
+async def my_support_answer(req: Request) -> dict:
+    who = bearer(req); body = await req.json()
+    return journey.answer_support(who["uid"], bool(body.get("accept")))
+
+
+@app.get("/api/me/followup")
+def my_followup(req: Request) -> dict:
+    return {"followup": journey.my_followup(bearer(req)["uid"])}
+
+
+@app.post("/api/me/followup/{fid}")
+async def my_followup_answer(fid: str, req: Request) -> dict:
+    who = bearer(req); body = await req.json()
+    if not journey.answer_followup(who["uid"], fid, str(body.get("feel", ""))):
+        raise HTTPException(404, "No such follow-up")
+    return {"ok": True}
+
+
+@app.get("/api/me/record")
+def my_record(req: Request) -> dict:
+    return journey.record(bearer(req)["uid"])
+
+
+@app.get("/api/console/signs")
+def console_signs(req: Request) -> dict:
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    docs = store.list_docs("signs", 2000)
+    if not docs:  # nothing computed yet today: compute now so the screen is never stale on first open
+        journey.run_signs(); docs = store.list_docs("signs", 2000)
+    rows = sorted(docs, key=lambda d: (not d.get("signs"), -len(d.get("signs", []))))
+    week = store.now() - 7 * 24 * 3600
+    acted = [d for d in docs if d.get("actedAt", 0) >= week]
+    return {"people": rows, "rules": [t for _, t in journey.RULES],
+            "week": {"reached": len(acted), "accepted": sum(1 for d in acted if d.get("status") in ("asked", "offered"))}}
+
+
+@app.post("/api/console/signs/{uid}/{action}")
+def console_sign_action(uid: str, action: str, req: Request) -> dict:
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    if action not in ("ask", "offer", "watch"):
+        raise HTTPException(400, "Unknown action")
+    return journey.sign_action(uid, action, (store.get(f"users/{who['uid']}") or {}).get("name", "Your counsellor"))
+
+
+@app.get("/api/console/outcomes")
+def console_outcomes(req: Request) -> dict:
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    return journey.outcomes()
+
+
+@app.post("/api/console/support/{uid}")
+async def console_support(uid: str, req: Request) -> dict:
+    who = bearer(req); need_role(who["uid"], "counsellor"); body = await req.json()
+    if body.get("kind") not in ("down", "up", "keep"):
+        raise HTTPException(400, "Unknown suggestion")
+    if body["kind"] == "keep":
+        store.set(f"users/{uid}", {"support": {"suggestion": {"kind": "keep", "status": "kept", "at": store.now()}}})
+    else:
+        journey.suggest(uid, body["kind"], str(body.get("to", ""))[:40], str(body.get("text", ""))[:200],
+                        (store.get(f"users/{who['uid']}") or {}).get("name", "Counsellor"))
+    return {"ok": True}
+
+
+@app.post("/api/console/followup/{fid}/{step}")
+def console_followup_step(fid: str, step: str, req: Request) -> dict:
+    who = bearer(req); need_role(who["uid"], "counsellor")
+    if not journey.mark_step(fid, step, (store.get(f"users/{who['uid']}") or {}).get("name", "Counsellor")):
+        raise HTTPException(404, "No such follow-up step")
+    return {"ok": True}
+
+
+@app.get("/api/hr/patterns")
+def hr_patterns(req: Request) -> dict:
+    """Weekly stress by team. Team-weeks with fewer than MIN_GROUP people are never shown."""
+    who = bearer(req); need_role(who["uid"], "hr", "counsellor")
+    return journey.patterns()
+
+
 # ---------------------------------------------------------------- chat (typed Nia)
 FALLBACK = {
     "crisis": "Thank you for telling me. I'm asking one of our counsellors to join you now, and I'm staying right here with you. "
@@ -648,8 +761,11 @@ async def chat(req: Request) -> dict:
 
 
 # ---------------------------------------------------------------- live voice
-def _state(uid: str, mode: str) -> dict:
+def _state(uid: str, mode: str, fresh: bool = False) -> dict:
     prof = store.get(f"users/{uid}") or {}
+    recap = prof.get("recap") or {}
+    last = (recap.get("text", "") if mode == "call" and not fresh and prof.get("remember", True)
+            and store.now() - recap.get("at", 0) < 30 * 24 * 3600 else "")
     plan = store.get(f"carePlans/{uid}") or {}
     answered = prof.get("answers", {})
     qotd = next((q for q in content.WEEK1.values() if q not in answered), None)
@@ -657,10 +773,33 @@ def _state(uid: str, mode: str) -> dict:
             "goals": "; ".join(g.get("title", "") for g in plan.get("goals", [])[:4]) or "none yet",
             "qotd": f"{qotd}: {content.QUESTIONS[qotd]}" if qotd else "none",
             # returning people get follow-up questions, never the Day-0 onboarding again
-            "returning": bool(answered),
+            "returning": bool(answered), "last_time": last or "none",
             "answered": "; ".join(f"{q} ({a.get('summary', '')})" for q, a in answered.items()) or "none",
             "remaining": "; ".join(f"{q} {content.QUESTIONS.get(q, '')}" for q in content.DAY0 if q not in answered)
                          or (f"{qotd} {content.QUESTIONS[qotd]}" if qotd else "nothing; just ask how they're doing")}
+
+
+def _write_recap(uid: str, sid: str) -> None:
+    """After a support call: one line Nia can pick up from next time, plus three short tags the person can see
+    ("Nia remembers: …"). Skipped if they turned memory off. Crisis and medical calls never get a recap."""
+    prof = store.get(f"users/{uid}") or {}
+    if not prof.get("remember", True):
+        return
+    lines = sorted(store.list_docs(f"sessions/{sid}/lines", 300), key=lambda l: l.get("at", 0))
+    if sum(1 for l in lines if l.get("role") == "user") < 3:
+        return
+    convo = "\n".join(f"{l.get('role')}: {l.get('text')}" for l in lines[-60:])
+    r = ai.json_call(config.TEXT_MODEL,
+        "From this MindSukh conversation, write what Nia should gently pick up next time. 'text': one sentence in Nia's "
+        "notes voice, plain words, about what they were dealing with and anything that helped (e.g. 'Sleep was under four "
+        "hours before the release and the sprint felt heavy; the walk after lunch helped.'). 'tags': exactly three 1-3 word "
+        "tags they would recognise (e.g. 'Sleep', 'Sprint deadline', 'Walk helped'). Never include anything about "
+        "self-harm, diagnoses or other people's private details.\n\n" + convo,
+        {"type": "OBJECT", "properties": {"text": {"type": "STRING"}, "tags": {"type": "ARRAY", "items": {"type": "STRING"}}},
+         "required": ["text", "tags"]})
+    if r and r.get("text"):
+        store.set(f"users/{uid}", {"recap": {"text": r["text"][:300], "tags": [str(x)[:30] for x in r.get("tags", [])][:3],
+                                             "at": store.now(), "sid": sid}})
 
 
 def _log_safety(uid: str, sid: str, mode: str, t: dict, text: str) -> None:
@@ -681,7 +820,7 @@ def _ensure_alert(uid: str, sid: str, t: dict) -> str:
 
 
 @app.websocket("/ws/nia")
-async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str = "") -> None:
+async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str = "", fresh: str = "") -> None:
     await ws.accept()
     try:
         who = verify(token)
@@ -690,7 +829,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
     uid = who["uid"]
     mode = mode if mode in ("onboarding", "call", "checkin") else "call"
     sid = f"live-{uuid.uuid4().hex[:12]}"
-    await sessions.create_session(app_name=APP, user_id=uid, session_id=sid, state=_state(uid, mode))
+    await sessions.create_session(app_name=APP, user_id=uid, session_id=sid, state=_state(uid, mode, fresh == "1"))
     loop = asyncio.get_running_loop()
     loop.run_in_executor(None, lambda: store.set(f"sessions/{sid}", {"uid": uid, "mode": mode, "startedAt": store.now(), "route": "support"}))
     q = LiveRequestQueue()
@@ -971,6 +1110,9 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             _BG.add(t); t.add_done_callback(_BG.discard)  # hold a reference so it finishes after the socket closes
         st["pcm"] = bytearray(); st["rpcm"] = bytearray(); st["end"] = True
         store.set(f"sessions/{sid}", {"endedAt": store.now()})
+        if mode == "call" and st["route"] == "support":  # Nia's one-line recap for next time (only if they keep "Nia remembers" on)
+            t = asyncio.get_running_loop().create_task(asyncio.to_thread(_write_recap, uid, sid))
+            _BG.add(t); t.add_done_callback(_BG.discard)
         if st["alert"] and st["route"] in ("crisis", "medical"):
             a = store.get(f"alerts/{st['alert']}") or {}
             if a.get("status") != "closed":  # they left mid-crisis: keep it open and flag it for the care team

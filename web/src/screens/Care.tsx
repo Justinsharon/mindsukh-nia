@@ -109,6 +109,8 @@ export function Plan() {
       </div>
       {nx !== undefined && (nx ? <Link className="glass row span" to="/session" style={{ textDecoration: "none" }}><span className="av" style={{ width: 44, height: 44, borderRadius: 12, background: "rgba(251,246,240,.1)" }}><Ic.phone /></span><div className="grow"><b style={{ fontWeight: 500 }}>Next session with {nx.counsellor.split(" ")[0]}</b><div className="small muted">{nx.when}</div></div><Ic.send /></Link>
         : <Link className="glass row span" to="/match" style={{ textDecoration: "none" }}><div className="grow"><b style={{ fontWeight: 500 }}>Talk to a counsellor</b><div className="small muted">Matched to you · covered by your plan</div></div><Ic.send /></Link>)}
+      {[["/progress", "Your progress", "30 days, in your own check-ins"], ["/playbook", "What helps me", "Your playbook and rough-week plan"], ["/support", "Your support", "How much support you have, step by step"]].map(([to, t, d]) =>
+        <Link key={to} className="glass row" to={to} style={{ textDecoration: "none" }}><div className="grow"><b style={{ fontWeight: 500 }}>{t}</b><div className="small muted">{d}</div></div><Ic.send /></Link>)}
     </div><Dock on="plan" /></Phone>;
 }
 
@@ -160,6 +162,7 @@ export function Profile() {
         {canResearch && <Row label="Voice research (optional)" value={<Sw on={!!u?.consent?.voiceResearch} />} onClick={async () => { const v = !u?.consent?.voiceResearch; if (!v && !confirm("Switch off voice research? Every research result kept so far will be deleted.")) return; await api("/api/profile", { voiceResearch: v }, "PUT"); setU((x: any) => ({ ...x, consent: { ...(x?.consent || {}), voiceResearch: v } })); }} />}
       </div>
       <div className="glass" style={{ paddingTop: 6 }}>
+        <Row label="What MindSukh keeps" value="See and control ›" onClick={() => nav("/record")} />
         <Row label="Download my data" value="›" onClick={exportData} />
         <Row label="Delete all conversations" value="›" onClick={forget} />
         {msg && <div className="small" role="status" style={{ paddingTop: 8 }}>{msg}</div>}

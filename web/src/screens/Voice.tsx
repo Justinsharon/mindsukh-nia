@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useNia, type Handoff } from "../lib/live";
 import { startCall, type Role } from "../lib/rtc";
 import { api, me } from "../lib/api";
@@ -70,8 +70,13 @@ function Safety({ route, handoff, onMute, remote }: { route: "crisis" | "medical
 export function Call() {
   const [sp] = useSearchParams(); const nav = useNavigate();
   const mode = (sp.get("mode") as "call" | "checkin") || "call";
-  const resume = sp.get("resume") || "";
-  const n = useNia(mode, resume);
+  const resume = sp.get("resume") || ""; const fresh = sp.get("fresh") === "1";
+  const n = useNia(mode, resume, fresh);
+  const [mem, setMem] = useState<string[]>([]); const asked = useRef(false);
+  useEffect(() => { if (mode === "call" && !resume && !fresh) api("/api/me/memory").then((m) => setMem(m.tags || [])).catch(() => {}); }, []); // eslint-disable-line
+  useEffect(() => { // "Talk to a person" from a follow-up screen: ask as soon as Nia is listening
+    if (sp.get("ask") === "person" && !asked.current && n.status === "listening") { asked.current = true; n.say("Can I talk to a person, please?"); }
+  }, [n.status]); // eslint-disable-line
   const [peers, setPeers] = useState<Partial<Record<Role, boolean>>>({});
   const remote = !!(peers.counsellor || peers.crisis);
   useEffect(() => { n.start(); }, []); // eslint-disable-line
@@ -99,6 +104,8 @@ export function Call() {
       <Lines lines={n.lines} />
     </div>
     <div className="foot">
+      {!joined && mem.length > 0 && <div className="row wrap" style={{ gap: 8 }}><span className="pill" style={{ background: "rgba(242,180,138,.22)", borderColor: "rgba(242,180,138,.4)" }}>Nia remembers: {mem.join(" · ")}</span>
+        <button className="pill" onClick={() => { n.stop(); location.replace("/call?fresh=1"); }}>Start fresh</button><Link className="pill" to="/record">What Nia keeps</Link></div>}
       {!joined && <TypeBox onSend={n.say} />}
       <div className="row"><button className="icb" aria-label={n.muted ? "Unmute" : "Mute"} onClick={() => n.setMuted(!n.muted)} style={n.muted ? { background: "var(--btn)", color: "var(--forest)" } : undefined}><Ic.mic /></button>
         <button className="btn p grow" disabled={n.handoff.status !== "none"} onClick={() => n.say("Can I talk to a person, please?")}><Ic.phone />Talk to a person</button></div>
