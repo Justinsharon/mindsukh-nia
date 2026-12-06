@@ -32,14 +32,18 @@ export function Top({ back, title, right }: { back?: string | true; title?: Reac
 }
 
 export function Logo() {
-  return <span className="row" style={{ gap: 8 }}><span style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--forest)", border: "1px solid rgba(255,255,255,.25)", display: "grid", placeItems: "center" }}>
+  return <span className="row logo" style={{ gap: 8 }}><span style={{ width: 40, height: 40, borderRadius: "50%", background: "var(--forest)", border: "1px solid rgba(255,255,255,.25)", display: "grid", placeItems: "center" }}>
     <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="#F4C4A1" d="M12 2c.6 4.6 2.9 7.4 10 10-7.1 2.6-9.4 5.4-10 10-.6-4.6-2.9-7.4-10-10 7.1-2.6 9.4-5.4 10-10z" /></svg></span>
     <span className="serif" style={{ fontSize: 20 }}>MindSukh</span></span>;
 }
 
-export function Dock({ on }: { on: "home" | "plan" | "nia" | "library" | "me" }) {
-  const items: [string, string, string][] = [["home", "/home", "Home"], ["plan", "/plan", "Plan"], ["nia", "/call", "Nia"], ["library", "/library", "Library"], ["me", "/me", "Me"]];
-  return <nav className="dock" aria-label="Main">{items.map(([k, to, l]) => <Link key={k} to={to} className={on === k ? "on" : ""} aria-current={on === k ? "page" : undefined}>{l}</Link>)}</nav>;
+/** Bottom tab bar on phones; on laptops (≥ 960 px) the same nav becomes a left sidebar with a few extra links. */
+export function Dock({ on }: { on: "home" | "plan" | "nia" | "library" | "me" | "chat" | "checkin" }) {
+  const items: [string, string, string, string, boolean?][] = [["home", "/home", "Home", "Home"], ["nia", "/call", "Nia", "Talk to Nia"], ["chat", "/chat", "Chat", "Chat with Nia", true],
+    ["checkin", "/checkin", "Check-in", "Daily check-in", true], ["plan", "/plan", "Plan", "Your plan"], ["library", "/library", "Library", "Library"], ["me", "/me", "Me", "Profile"]];
+  return <nav className="dock" aria-label="Main"><span className="dk-only dk-logo"><Logo /></span>
+    {items.map(([k, to, short, long, deskOnly]) => <Link key={k} to={to} className={(on === k ? "on" : "") + (deskOnly ? " dk-only" : "")} aria-current={on === k ? "page" : undefined}><span className="ph-only">{short}</span><span className="dk-only">{long}</span></Link>)}
+    <div className="dk-only dk-help"><b>Need help now?</b><a href="tel:14416">Tele-MANAS 14416</a><a href="tel:112">Emergency 112</a></div></nav>;
 }
 
 export const MOODS: { id: string; label: string; img: string }[] = [

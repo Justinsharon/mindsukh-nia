@@ -13,9 +13,9 @@ export function Home() {
   return <Phone bg="sky">
     <Top title="" right={<Link to="/me" className="icb" aria-label="Your profile" style={{ fontFamily: "var(--serif)", fontSize: 18 }}>{u?.name?.[0] || "·"}</Link>} />
     <div style={{ padding: "0 22px 10px" }}><div className="eyebrow">{greet}{u ? `, ${u.name}` : ""}</div><h1 className="serif" style={{ fontSize: 32, lineHeight: 1.08, margin: "6px 0 0" }}>How are you <em>really</em> feeling?</h1></div>
-    <div className="scroll">
-      {nudge && <div className="glass row" role="status"><div className="grow small">{nudge.text}</div><button className="pill" onClick={() => { setNudge(null); api("/api/nudges/dismiss", {}).catch(() => {}); }}>Not now</button></div>}
-      <div className="glass row"><Link to="/call" aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
+    <div className="scroll tiles">
+      {nudge && <div className="glass row span" role="status"><div className="grow small">{nudge.text}</div><button className="pill" onClick={() => { setNudge(null); api("/api/nudges/dismiss", {}).catch(() => {}); }}>Not now</button></div>}
+      <div className="glass row span"><Link to="/call" aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
         <div className="grow"><div className="serif" style={{ fontSize: 20 }}>Talk it through with <em>Nia</em></div><div className="small muted">Hindi &amp; English · private</div>
           <div className="row" style={{ marginTop: 8 }}><Link className="btn p grow" style={{ minHeight: 48 }} to="/call"><Ic.mic />Talk</Link><Link className="btn s grow" style={{ minHeight: 48 }} to="/chat"><Ic.chat />Chat</Link></div></div></div>
       <Link className="glass row" to="/checkin" style={{ textDecoration: "none" }}><img src={A("pb_okay.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>Today's 2-minute check-in</b><div className="small muted">Mood, stress, sleep, your goal and one question</div></div></Link>
@@ -131,11 +131,11 @@ export function Library() {
   const all = [["AU-07", "Mindful 5-minute walk", "walk", 5], ["AU-06", "Wind-down for sleep", "sleep", 5], ["AU-01", "30-second grounding", "worry", 1], ["AU-08", "Desk reset", "focus", 3], ["AU-02", "Gentle breathing", "worry", 1], ["AU-03", "Making room", "worry", 3], ["AU-04", "Self-kindness", "sleep", 3], ["AU-05", "Unhooking a sticky thought", "focus", 4]] as const;
   return <Phone bg="ridge"><Top title={<span className="pill">Library</span>} />
     <div className="scroll"><h1 className="serif" style={{ fontSize: 30, margin: 0 }}>Short things that <em>help</em></h1><p className="small muted" style={{ margin: 0 }}>8 audio guides · reviewed by our psychiatrist advisor</p>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>{all.map(([id, t, c, m]) => <Link key={id} to={`/play/${id}`} className="glass" style={{ padding: 8, textDecoration: "none" }}><img src={A(COVERS[c])} alt="" style={{ width: "100%", height: 110, objectFit: "cover", borderRadius: 16 }} /><b style={{ display: "block", marginTop: 6, fontSize: 14 }}>{t}</b><span className="small muted">{m} min{r?.items?.some((i: any) => i.id === id) ? " · for you" : ""}</span></Link>)}</div>
+      <div className="cards">{all.map(([id, t, c, m]) => <Link key={id} to={`/play/${id}`} className="glass" style={{ padding: 8, textDecoration: "none" }}><img src={A(COVERS[c])} alt="" style={{ width: "100%", height: 110, objectFit: "cover", borderRadius: 16 }} /><b style={{ display: "block", marginTop: 6, fontSize: 14 }}>{t}</b><span className="small muted">{m} min{r?.items?.some((i: any) => i.id === id) ? " · for you" : ""}</span></Link>)}</div>
       {demoLib && <><h2 className="serif" style={{ fontSize: 22, margin: "18px 0 0" }}>Guided meditations</h2>
         <p className="small muted" style={{ margin: 0 }}>From UCLA Mindful and the Free Mindfulness Project, shared free for non-commercial use. Credits on each one.</p>
-        <div className="row">{([["en", "English"], ["hi", "हिंदी"]] as const).map(([k, l]) => <button key={k} className={"chip grow" + (lang === k ? " on" : "")} onClick={() => setLang(k)}>{l}</button>)}</div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>{EXTERNAL.filter((e) => e.lang === lang).map((e) => <Link key={e.id} to={`/play/${e.id}`} className="glass" style={{ padding: 8, textDecoration: "none" }}><img src={A(COVERS[e.cover])} alt="" style={{ width: "100%", height: 90, objectFit: "cover", borderRadius: 16 }} /><b style={{ display: "block", marginTop: 6, fontSize: 14 }}>{e.title}</b><span className="small muted">{e.mins} min · {e.credit.split(" · ")[0].split(",")[0]}{r?.items?.some((i: any) => i.id === e.id) ? " · for you" : ""}</span></Link>)}</div></>}
+        <div className="row narrow">{([["en", "English"], ["hi", "हिंदी"]] as const).map(([k, l]) => <button key={k} className={"chip grow" + (lang === k ? " on" : "")} onClick={() => setLang(k)}>{l}</button>)}</div>
+        <div className="cards">{EXTERNAL.filter((e) => e.lang === lang).map((e) => <Link key={e.id} to={`/play/${e.id}`} className="glass" style={{ padding: 8, textDecoration: "none" }}><img src={A(COVERS[e.cover])} alt="" style={{ width: "100%", height: 90, objectFit: "cover", borderRadius: 16 }} /><b style={{ display: "block", marginTop: 6, fontSize: 14 }}>{e.title}</b><span className="small muted">{e.mins} min · {e.credit.split(" · ")[0].split(",")[0]}{r?.items?.some((i: any) => i.id === e.id) ? " · for you" : ""}</span></Link>)}</div></>}
     </div>
     <Dock on="library" /></Phone>;
 }
@@ -144,9 +144,9 @@ export function Plan() {
   const [r, setR] = useState<any>(null); useEffect(() => { api("/api/recommend").then(setR); }, []);
   const src: Record<string, string> = { counsellor: "COUNSELLOR", nia: "NIA", you: "YOU" };
   return <Phone bg="ridge"><Top title={<span className="pill">Your care plan{r?.plan?.version ? ` · v${r.plan.version}` : ""}</span>} />
-    <div className="scroll">
-      {r?.plan?.goals?.find((g: any) => g.source === "counsellor") && <div className="glass" style={{ background: "var(--forest)" }}><b>New from {r.plan.goals.find((g: any) => g.source === "counsellor").by}:</b> {r.plan.goals.find((g: any) => g.source === "counsellor").title}<div className="small muted">{r.plan.goals.find((g: any) => g.source === "counsellor").why}</div></div>}
-      <div className="glass"><div className="eyebrow">Focus areas</div><div className="row wrap" style={{ marginTop: 8 }}>{(r?.focusAreas || []).map((a: string) => <span key={a} className="pill">{a}</span>)}{!r?.focusAreas?.length && <span className="muted small">Talk to Nia to set these.</span>}</div></div>
+    <div className="scroll tiles">
+      {r?.plan?.goals?.find((g: any) => g.source === "counsellor") && <div className="glass span" style={{ background: "var(--forest)" }}><b>New from {r.plan.goals.find((g: any) => g.source === "counsellor").by}:</b> {r.plan.goals.find((g: any) => g.source === "counsellor").title}<div className="small muted">{r.plan.goals.find((g: any) => g.source === "counsellor").why}</div></div>}
+      <div className="glass span"><div className="eyebrow">Focus areas</div><div className="row wrap" style={{ marginTop: 8 }}>{(r?.focusAreas || []).map((a: string) => <span key={a} className="pill">{a}</span>)}{!r?.focusAreas?.length && <span className="muted small">Talk to Nia to set these.</span>}</div></div>
       <div className="glass"><div className="eyebrow">Goals</div>{(r?.plan?.goals || []).map((g: any, i: number) => <div key={i} className="row" style={{ padding: "10px 0", borderTop: i ? "1px solid var(--line)" : undefined }}><div className="grow"><b>{g.title}</b><div className="small muted">{g.why}</div></div><span className="tag" style={{ background: "rgba(244,196,161,.2)", color: "var(--peach)" }}>{src[g.source] || "PLAN"}</span></div>)}{!r?.plan?.goals?.length && <p className="small muted">No goals yet.</p>}</div>
       <div className="glass"><div className="eyebrow">Suggested for you</div>{r?.items?.map((i: any) => <Link key={i.id} to={`/play/${i.id}`} className="row" style={{ padding: "8px 0", textDecoration: "none" }}><img src={A(COVERS[i.cover])} alt="" style={{ width: 44, height: 44, borderRadius: 12 }} /><div className="grow"><b>{i.title}</b><div className="small muted">{i.why}</div></div></Link>)}</div>
     </div><Dock on="plan" /></Phone>;
@@ -156,7 +156,7 @@ export function Week() {
   const [days, setDays] = useState<any[]>([]); useEffect(() => { api("/api/checkins").then((r) => setDays(r.days)); }, []);
   const n = days.filter((d) => d.mood).length;
   return <Phone bg="sky"><Top back="/home" title={<span className="pill">Your week</span>} />
-    <div className="scroll"><h1 className="q center">{n ? <>You checked in <em>{n} of 7</em> days</> : <>Your week <em>starts here</em></>}</h1>
+    <div className="scroll tiles"><h1 className="q center span">{n ? <>You checked in <em>{n} of 7</em> days</> : <>Your week <em>starts here</em></>}</h1>
       <div className="glass"><div className="wk7">{days.map((w) => { const m = MOODS.find((x) => x.id === w.mood); return <div key={w.day}><img src={A(m ? m.img : "pb_ghost.webp")} alt={`${new Date(w.day).toLocaleDateString("en-IN", { weekday: "long" })}: ${m ? m.label : "no check-in"}`} style={m ? undefined : { opacity: 0.6 }} />{new Date(w.day).toLocaleDateString("en-IN", { weekday: "narrow" })}</div>; })}</div><p className="small muted center">Colour = mood you picked</p></div>
       <div className="glass"><div className="eyebrow">Stress you tapped · sleep</div>{days.map((w) => <div key={w.day} className="row small" style={{ padding: "6px 0" }}><span style={{ width: 34 }}>{new Date(w.day).toLocaleDateString("en-IN", { weekday: "short" })}</span><div className="grow" style={{ height: 8, borderRadius: 8, background: "rgba(251,246,240,.15)" }}><div style={{ width: `${(w.stress || 0) * 10}%`, height: "100%", borderRadius: 8, background: "var(--peach)" }} /></div><span style={{ width: 70, textAlign: "right" }}>{w.stress ? `stress ${w.stress}` : "—"}</span><span style={{ width: 48, textAlign: "right" }}>{w.sleep || ""}</span></div>)}</div>
     </div><Dock on="plan" /></Phone>;
@@ -173,7 +173,7 @@ export function Summary() {
 export function Profile() {
   const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); useEffect(() => { me().then(setU); }, []);
   return <Phone bg="ridge"><Top title={<span className="pill">Profile</span>} />
-    <div className="scroll"><div className="glass"><div className="serif" style={{ fontSize: 28 }}>{u?.name}</div><div className="small muted">{u?.company} · via company plan</div></div>
+    <div className="scroll tiles"><div className="glass"><div className="serif" style={{ fontSize: 28 }}>{u?.name}</div><div className="small muted">{u?.company} · via company plan</div></div>
       <div className="glass"><div className="eyebrow" style={{ color: "#F6B3A6" }}>If you need help now</div><div className="row" style={{ marginTop: 8 }}><a className="btn pine grow" href="tel:14416">Tele-MANAS 14416</a><a className="btn red grow" href="tel:112">112</a></div></div>
-      <button className="btn s" onClick={async () => { await logout(); nav("/"); }}>Sign out</button></div><Dock on="me" /></Phone>;
+      <button className="btn s span" onClick={async () => { await logout(); nav("/"); }}>Sign out</button></div><Dock on="me" /></Phone>;
 }
