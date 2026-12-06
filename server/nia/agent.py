@@ -4,7 +4,7 @@ from google.adk.agents import Agent
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.models import Gemini
 from google.genai import types
-from . import config, kb, content
+from . import ai, config, kb, content
 from .tools import TOOLS
 
 _CORE = kb.core_prompt()
@@ -73,7 +73,11 @@ nia_live = Agent(
     tools=TOOLS,
 )
 
-nia_text = Agent(name="nia_chat", model=config.TEXT_MODEL, instruction=instruction, tools=TOOLS)
+# Typed chat: short thinking keeps replies quick; nia_text_plain is the fallback if a model rejects the setting.
+_chat_think = ai.thinking(config.CHAT_THINKING)
+nia_text = Agent(name="nia_chat", model=config.TEXT_MODEL, instruction=instruction, tools=TOOLS,
+                 generate_content_config=types.GenerateContentConfig(thinking_config=_chat_think) if _chat_think else None)
+nia_text_plain = Agent(name="nia_chat", model=config.TEXT_MODEL, instruction=instruction, tools=TOOLS)
 
 
 # For `adk eval` and `adk deploy agent_engine`: the typed-chat Nia (same persona, tools and KB).

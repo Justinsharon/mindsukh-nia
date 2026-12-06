@@ -77,13 +77,10 @@ def triage(latest: str, history: list[str]) -> dict:
             return {"route": "counsellor", "reason": "phrase check (offline)", "quote": latest[:200], "by": "phrase"}
         return {"route": "support", "reason": "everyday support", "quote": "", "by": "offline"}
     try:
-        from google.genai import types
+        from . import ai
         convo = "\n".join(history[-8:] + [f"user: {latest}"])
-        resp = _genai().models.generate_content(
-            model=config.TRIAGE_MODEL,
-            contents=f"{PROMPT}\n\nPhrase check hit: {hint or 'none'}\n\nConversation:\n{convo}",
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0),
-        )
+        resp = ai._generate(config.TRIAGE_MODEL, f"{PROMPT}\n\nPhrase check hit: {hint or 'none'}\n\nConversation:\n{convo}",
+                            response_mime_type="application/json", temperature=0)  # minimal thinking: a fast route
         out = json.loads(resp.text)
         if out.get("route") not in ROUTES:
             out["route"] = "support"

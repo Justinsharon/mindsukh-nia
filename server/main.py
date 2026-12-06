@@ -13,7 +13,7 @@ from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
 from nia import ai, care, config, content, insights, jobs, store, triage
-from nia.agent import nia_live, nia_text
+from nia.agent import nia_live, nia_text, nia_text_plain
 
 log = logging.getLogger("mindsukh")
 logging.basicConfig(level=logging.INFO)
@@ -21,6 +21,7 @@ APP = "mindsukh"
 sessions = InMemorySessionService()
 live_runner = Runner(app_name=APP, agent=nia_live, session_service=sessions)
 text_runner = Runner(app_name=APP, agent=nia_text, session_service=sessions)
+text_runner_plain = Runner(app_name=APP, agent=nia_text_plain, session_service=sessions)  # if short thinking is rejected
 app = FastAPI(title="MindSukh")
 STATIC = pathlib.Path(os.getenv("STATIC_DIR", pathlib.Path(__file__).resolve().parent.parent / "web" / "dist"))
 
@@ -487,26 +488,42 @@ async def chat(req: Request) -> dict:
     who = bearer(req); body = await req.json()
     uid, text = who["uid"], (body.get("text") or "").strip()[:2000]
     sid = body.get("session_id") or f"chat-{uuid.uuid4().hex[:10]}"
-    s = await sessions.get_session(app_name=APP, user_id=uid, session_id=sid)
-    if not s:
-        await sessions.create_session(app_name=APP, user_id=uid, session_id=sid, state=_state(uid, "chat"))
-    t = await asyncio.to_thread(triage.triage, text, [])
-    store.add(f"sessions/{sid}/lines", {"role": "user", "text": text, "at": store.now()})
+    bg = lambda fn, *a: asyncio.get_running_loop().run_in_executor(None, lambda: fn(*a))  # noqa: E731  Firestore off the event loop
+
+    async def ensure_session() -> None:
+        if not await sessions.get_session(app_name=APP, user_id=uid, session_id=sid):
+            st = await asyncio.to_thread(_state, uid, "chat")
+            await sessions.create_session(app_name=APP, user_id=uid, session_id=sid, state=st)
+    # Safety triage and session setup run side by side; the reply still waits for the route (KB M00).
+    t, _ = await asyncio.gather(asyncio.to_thread(triage.triage, text, []), ensure_session())
+    bg(store.add, f"sessions/{sid}/lines", {"role": "user", "text": text, "at": store.now()})
     msg = text if t["route"] == "support" else f"[SAFETY ROUTE: {t['route']}] reason: {t['reason']}\n{text}"
     if t["route"] == "crisis":
-        _ensure_alert(uid, sid, t)
+        await asyncio.to_thread(_ensure_alert, uid, sid, t)
+
+    async def run(runner) -> str:
+        out = ""
+        async for ev in runner.run_async(user_id=uid, session_id=sid, new_message=types.Content(role="user", parts=[types.Part(text=msg)]),
+                                         run_config=RunConfig(tool_thread_pool_config=ToolThreadPoolConfig(max_workers=8))):
+            if ev.content and ev.content.parts and ev.author == "nia_chat":
+                out += "".join(p.text or "" for p in ev.content.parts if not getattr(p, "thought", False))
+        return out
     reply = ""
     try:
-        async for ev in text_runner.run_async(user_id=uid, session_id=sid, new_message=types.Content(role="user", parts=[types.Part(text=msg)])):
-            if ev.content and ev.content.parts and ev.author == "nia_chat":
-                reply += "".join(p.text or "" for p in ev.content.parts if not getattr(p, "thought", False))
+        try:
+            reply = await run(text_runner)
+        except Exception as e:  # a model that doesn't take the thinking setting: same turn, default settings
+            if "think" not in str(e).lower():
+                raise
+            log.warning("chat model rejected thinking_config; using defaults")
+            reply = await run(text_runner_plain)
     except Exception as e:  # model unreachable: never leave a person without a safe answer (KB M00)
         log.error("chat model error: %r", e)
         reply = FALLBACK.get(t["route"], FALLBACK["support"])
     if not reply.strip():
         reply = FALLBACK.get(t["route"], FALLBACK["support"])
-    store.add(f"sessions/{sid}/lines", {"role": "nia", "text": reply, "at": store.now()})
-    aid = (store.get(f"sessions/{sid}") or {}).get("alertId")
+    bg(store.add, f"sessions/{sid}/lines", {"role": "nia", "text": reply, "at": store.now()})
+    aid = (await asyncio.to_thread(store.get, f"sessions/{sid}") or {}).get("alertId")
     return {"session_id": sid, "reply": reply.strip(), "route": t["route"], "alertId": aid}
 
 

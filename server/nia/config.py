@@ -30,3 +30,5 @@ CRISIS_TEAM_NUMBER = os.getenv("CRISIS_TEAM_NUMBER", "")  # demo crisis team pho
 
 VAD_SILENCE_MS = int(os.getenv("VAD_SILENCE_MS", "500"))   # pause (ms) that ends the person's turn in a live call
 ICE_SERVERS = os.getenv("ICE_SERVERS", "")              # JSON list of extra WebRTC ICE servers, e.g. a TURN relay for mobile networks
+CHAT_THINKING = os.getenv("CHAT_THINKING", "low")        # thinking level for typed chat: minimal | low | medium | high | "" (model default)
+FAST_THINKING = os.getenv("FAST_THINKING", "minimal")    # triage, context cards, rankings: short structured answers

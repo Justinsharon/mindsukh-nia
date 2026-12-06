@@ -225,3 +225,5 @@ Suggested cut (≈100 s): sign-in (5 s) → Nia voice in Hinglish (25 s) → "ta
 | `VAD_SILENCE_MS` | `500` | How long a pause ends the person's turn in a live call. Lower replies sooner but may cut slow speakers off. |
 | `LIVE_MODEL_LOCATION` | `us-central1` | Region of the Live model. Cloud Run runs in Mumbai, so every audio packet crosses to the US and back; if the Live model is offered in `asia-south1`, switching removes that round trip. |
 | `ICE_SERVERS` | empty | JSON list of extra WebRTC servers, e.g. `[{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]`. Without a TURN relay, counsellor and crisis-team calls can fail or stutter on mobile data. |
+| `CHAT_THINKING` | `low` | Thinking level for Nia's typed chat (`minimal`, `low`, `medium`, `high`, or empty for the model default). Lower is faster. |
+| `FAST_THINKING` | `minimal` | Thinking level for triage, context cards, rankings and HR answers. |

@@ -106,14 +106,11 @@ def _context_card(alert_id: str, sid: str, uid: str) -> None:
     card = (f"Said: \u201c{a['quote']}\u201d. " if a.get("quote") else "") + (a.get("reason") or "Asked to talk to a person.")
     if not config.OFFLINE and convo:
         try:
-            from google import genai
-            from google.genai import types
-            c = genai.Client(vertexai=True, project=config.PROJECT or None, location=config.LOCATION)
-            r = c.models.generate_content(model=config.TRIAGE_MODEL, contents=(
+            from . import ai
+            r = ai._generate(config.TRIAGE_MODEL, (
                 "Write a 2-3 sentence handoff note for a counsellor joining this call. Plain words, no diagnosis, "
                 "no risk scores. Include what the person is struggling with, sleep or safety facts they stated, and "
-                f"what they asked for.\nFocus areas: {prof.get('focusAreas')}\nConversation:\n{convo}"),
-                config=types.GenerateContentConfig(temperature=0.2))
+                f"what they asked for.\nFocus areas: {prof.get('focusAreas')}\nConversation:\n{convo}"), temperature=0.2)
             card = r.text.strip()
         except Exception:
             pass
