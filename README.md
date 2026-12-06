@@ -1,5 +1,7 @@
 # MindSukh · Nia — build and deploy guide
 
+[![CI](https://github.com/Justinsharon/mindsukh-nia/actions/workflows/ci.yml/badge.svg)](https://github.com/Justinsharon/mindsukh-nia/actions/workflows/ci.yml)
+
 Voice-first workplace wellbeing companion. One Cloud Run container serves the web app, Nia's live voice (ADK + Gemini Live), typed chat, per-turn safety triage, the counsellor console and the HR dashboard. Firestore (Mumbai) stores everything; the browser never touches Firestore directly.
 
 ```
@@ -42,7 +44,8 @@ Counsellor joins → WebRTC audio (signalling via the server) · Tele-MANAS is S
 After creating the project and linking billing (Step 1), the whole build is these commands, in this order:
 
 ```bash
-git clone https://github.com/OWNER/REPO.git mindsukh-nia && cd mindsukh-nia
+gh auth login                                            # once: GitHub.com → HTTPS → log in with a browser (private repo)
+git clone https://github.com/Justinsharon/mindsukh-nia.git mindsukh-nia && cd mindsukh-nia
 gcloud config set project YOUR_PROJECT_ID
 npx -y firebase-tools@latest login --no-localhost        # once
 scripts/setup.sh YOUR_PROJECT_ID                         # then the 2 Firebase console clicks it prints
@@ -51,7 +54,7 @@ scripts/run_local.sh                                     # optional smoke test (
 server/.venv/bin/python scripts/gen_audio.py             # English + Hindi guided audios
 server/.venv/bin/python scripts/gen_video.py             # ambient video loops
 scripts/deploy.sh                                        # live URL, then add it to Firebase Authorized domains
-scripts/setup_cicd.sh OWNER REPO                         # once: every push to main deploys (see Step 5b)
+scripts/setup_cicd.sh Justinsharon mindsukh-nia                         # once: every push to main deploys (see Step 5b)
 scripts/run_evals.sh                                     # evaluation
 ```
 Each step is explained below.
@@ -61,9 +64,10 @@ Each step is explained below.
 1. Open https://console.cloud.google.com/projectcreate → name it `mindsukh-nia` → Create. Note the **project ID**.
 2. Billing → link the billing account that holds your **$100 credits** to this project.
 3. Open **Cloud Shell**: click the `>_` icon at the top right of the Cloud Console (or go to https://shell.cloud.google.com). It runs in your browser and already has the Google Cloud CLI, Node and Python installed and signed in, so you install nothing on your laptop.
-4. Get the code into Cloud Shell from GitHub:
+4. Get the code into Cloud Shell from GitHub (the repo is private, so sign in once first):
    ```bash
-   git clone https://github.com/OWNER/REPO.git mindsukh-nia && cd mindsukh-nia
+   gh auth login        # GitHub.com → HTTPS → Login with a web browser
+   git clone https://github.com/Justinsharon/mindsukh-nia.git mindsukh-nia && cd mindsukh-nia
    gcloud config set project YOUR_PROJECT_ID
    npx -y firebase-tools@latest login --no-localhost   # open the link it prints, paste the code back
    ```
@@ -141,16 +145,17 @@ Cloud Run is pinned to **1 instance** (min 1, max 1): live sessions, chat sessio
 
 ## Step 5b · Git and CI/CD (10 min, once)
 
-The code lives on GitHub; no more zips.
+The code lives at https://github.com/Justinsharon/mindsukh-nia (private).
 - **Private repo?** Run `gh auth login` in Cloud Shell first (choose GitHub.com → HTTPS → log in with a browser).
-- **Clone in Cloud Shell:** `git clone https://github.com/OWNER/REPO.git mindsukh-nia && cd mindsukh-nia`. Then run Step 2 there; `server/.env` stays local and is git-ignored.
+- **Clone in Cloud Shell:** `git clone https://github.com/Justinsharon/mindsukh-nia.git mindsukh-nia && cd mindsukh-nia`. Then run Step 2 there; `server/.env` stays local and is git-ignored.
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs the offline server tests (`server/tests`), the TypeScript check and the web build on every push and pull request.
 - **CD:** every push to `main` builds and deploys a new Cloud Run revision through `cloudbuild.yaml`. Environment variables, the service account and scaling set by `scripts/deploy.sh` stay on the service, so no secrets go into GitHub. To set it up once:
   1. Run `scripts/deploy.sh` once (Step 5).
   2. Open https://console.cloud.google.com/cloud-build/triggers;region=asia-south1/connect → **GitHub (Cloud Build GitHub App)** → authorise → pick the repo.
-  3. Run `scripts/setup_cicd.sh OWNER REPO`.
+  3. Run `scripts/setup_cicd.sh Justinsharon mindsukh-nia`.
 - **Changing env vars or models:** edit `server/.env` and rerun `scripts/deploy.sh`. CD only ships code.
 - **Generated media:** commit `web/public/audio` and `web/public/video` after running Step 4 (about 20 MB in total), so CD builds include them.
+- **Daily loop in Cloud Shell:** `git pull` before you start; after changes, `git add -A && git commit -m "what changed" && git push`.
 - **Working together:** branch from `main` → open a pull request → CI must pass → merge, and it deploys. Turn on branch protection for `main` in GitHub → Settings → Branches (require the CI checks).
 
 ## Step 6 · Run the evaluation (5 min) — Gemini Enterprise score
