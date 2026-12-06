@@ -70,7 +70,7 @@ Each step is explained below.
    ```bash
    gh auth login        # GitHub.com → HTTPS → Login with a web browser
    git clone https://github.com/Justinsharon/mindsukh-nia.git mindsukh-nia && cd mindsukh-nia
-   gcloud config set project YOUR_PROJECT_ID
+   gcloud config set project $PROJECT_ID
    npx -y firebase-tools@latest login --no-localhost   # open the link it prints, paste the code back
    ```
    Click **Open Editor** in Cloud Shell whenever you want to edit `server/.env` or any file in a browser editor.
@@ -80,7 +80,7 @@ Each step is explained below.
 ## Step 2 · One-time setup (5 min)
 
 ```bash
-scripts/setup.sh YOUR_PROJECT_ID
+scripts/setup.sh $PROJECT_ID
 ```
 This does the following:
 - Enables the APIs: Cloud Run, Vertex AI / Agent Platform, Firestore, Firebase, BigQuery and Cloud Scheduler.
@@ -95,7 +95,7 @@ Then the two console clicks it prints:
 ### Optional · Knowledge base on RAG Engine (5 min)
 ```bash
 pip install --user "google-cloud-aiplatform>=1.90"
-python3 scripts/build_rag.py YOUR_PROJECT_ID
+python3 scripts/build_rag.py $PROJECT_ID
 ```
 Creates a corpus in Mumbai with Gemini Embedding 2 (it falls back to `text-embedding-005` if the new model isn't offered yet) and uploads KB M02, M03, M04 and M07. Paste the `RAG_CORPUS=` line it prints into `server/.env`. Skip this step and Nia uses the built-in keyword search instead; the `lookup_guidance` tool reports which engine answered.
 
