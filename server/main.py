@@ -12,7 +12,7 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
-from nia import ai, care, config, content, insights, jobs, store, triage
+from nia import ai, care, config, content, insights, jobs, store, triage, voice_research
 from nia.agent import nia_live, nia_text, nia_text_plain
 
 log = logging.getLogger("mindsukh")
@@ -108,7 +108,8 @@ def web_config() -> dict:
     return {"firebase": {"apiKey": os.getenv("FIREBASE_API_KEY", ""), "authDomain": os.getenv("FIREBASE_AUTH_DOMAIN", f"{config.PROJECT}.firebaseapp.com"),
                          "projectId": config.PROJECT, "appId": os.getenv("FIREBASE_APP_ID", "")},
             "allowedDomains": config.ALLOWED_DOMAINS, "demo": config.DEMO_MODE, "offline": config.OFFLINE,
-            "demoLibrary": config.DEMO_LIBRARY, "iceServers": _ice_servers()}
+            "demoLibrary": config.DEMO_LIBRARY, "iceServers": _ice_servers(),
+            "voiceResearch": bool(config.VOICE_RESEARCH and config.VOICE_RESEARCH_URL)}
 
 
 def _ice_servers() -> list:
@@ -149,7 +150,9 @@ async def consent(req: Request) -> dict:
     who = bearer(req); body = await req.json()
     phone = "".join(ch for ch in str(body.get("phone", "")) if ch.isdigit() or ch == "+")[:16]
     store.set(f"users/{who['uid']}", {"consent": {"at": store.now(), "language": body.get("language", "mixed"),
-                                                   "voiceTone": bool(body.get("voiceTone", True))},
+                                                   "voiceTone": bool(body.get("voiceTone", True)),
+                                                   # separate, optional research opt-in (Kintsugi DAM shadow mode)
+                                                   "voiceResearch": bool(body.get("voiceResearch", False))},
                                       # optional; only shown to the care team on a crisis or medical alert
                                       "phone": phone if len(phone.lstrip("+")) >= 10 else ""})
     return {"ok": True}
@@ -279,9 +282,16 @@ async def update_profile(req: Request) -> dict:
     for k in ("remember", "reminder"):
         if k in body:
             keep[k] = bool(body[k])
-    if "language" in body:
+    if "language" in body or "voiceResearch" in body:
         prof = store.get(f"users/{who['uid']}") or {}
-        keep["consent"] = {**(prof.get("consent") or {}), "language": body["language"]}
+        c = {**(prof.get("consent") or {})}
+        if "language" in body:
+            c["language"] = body["language"]
+        if "voiceResearch" in body:  # opting out also deletes every research result kept so far
+            c["voiceResearch"] = bool(body["voiceResearch"])
+            if not c["voiceResearch"]:
+                voice_research.forget(who["uid"])
+        keep["consent"] = c
     store.set(f"users/{who['uid']}", keep)
     return {"ok": True}
 
@@ -306,6 +316,7 @@ def forget_me(req: Request) -> dict:
             for line in store.list_docs(f"sessions/{x['id']}/lines", 1000):
                 store.delete(f"sessions/{x['id']}/lines/{line['id']}"); n += 1
             store.set(f"sessions/{x['id']}", {"forgotten": True, "actions": []})
+    n += voice_research.forget(who["uid"])
     return {"deleted": n}
 
 
@@ -575,8 +586,9 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
     send_lock = asyncio.Lock()
     st: dict[str, Any] = {"route": "support", "user": "", "nia": "", "history": [], "alert": None, "watch": None,
                           "joined": False, "end": False, "pcm": bytearray(), "tones": 0,
-                          "speaking": False, "pending": [], "crisis_team": False}
+                          "speaking": False, "pending": [], "crisis_team": False, "rpcm": bytearray(), "rdone": False}
     tone_ok = config.VOICE_TONE and (store.get(f"users/{uid}") or {}).get("consent", {}).get("voiceTone", True)
+    research_ok = voice_research.enabled_for(uid)  # Kintsugi DAM shadow mode: opted-in people only, one clip per call
 
     async def analyse_tone(clip: bytes) -> None:
         """Gemini Flash reads HOW the person sounds from ~25 s of audio. In memory only; raw audio is never stored.
@@ -592,6 +604,13 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             if aid:
                 store.set(f"alerts/{aid}", {"tone": tone})
         await asyncio.to_thread(save)
+
+    async def research_clip(clip: bytes) -> None:
+        """Shadow mode: score in the private service, keep only the result, for counsellors. Never touches the call."""
+        res = await asyncio.to_thread(voice_research.score, clip)
+        if res:
+            lang = ((store.get(f"users/{uid}") or {}).get("consent") or {}).get("language", "mixed")
+            await asyncio.to_thread(voice_research.save, uid, sid, res, lang)
 
     async def send(obj: dict) -> None:
         async with send_lock:
@@ -790,6 +809,11 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             if msg.get("type") == "audio" and not st["joined"]:
                 pcm = base64.b64decode(msg["data"])
                 q.send_realtime(types.Blob(data=pcm, mime_type="audio/pcm;rate=16000"))
+                if research_ok and not st["rdone"]:
+                    st["rpcm"] += pcm
+                    if len(st["rpcm"]) >= 16000 * 2 * voice_research.CLIP_SECONDS:
+                        clip = bytes(st["rpcm"]); st["rpcm"] = bytearray(); st["rdone"] = True
+                        asyncio.create_task(research_clip(clip))
                 if tone_ok and st["tones"] < 3:
                     st["pcm"] += pcm
                     if len(st["pcm"]) >= 16000 * 2 * 25:  # ~25 s of 16 kHz 16-bit mono
@@ -828,7 +852,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
         q.close()
         if st["watch"]:
             st["watch"].unsubscribe()
-        st["pcm"] = bytearray(); st["end"] = True
+        st["pcm"] = bytearray(); st["rpcm"] = bytearray(); st["end"] = True
         store.set(f"sessions/{sid}", {"endedAt": store.now()})
         if st["alert"] and st["route"] in ("crisis", "medical"):
             a = store.get(f"alerts/{st['alert']}") or {}
@@ -861,7 +885,9 @@ def get_alert(alert_id: str, req: Request) -> dict:
     prof = (store.get(f"users/{a['uid']}") or {}) if staff else {}
     plan = (store.get(f"carePlans/{a['uid']}") or {}) if staff else {}
     urgent = a.get("route") in ("crisis", "medical")
-    return {"alert": {**a, "id": alert_id}, "lines": lines,
+    counsellor = role_of(who["uid"]) == "counsellor"
+    research = voice_research.for_sessions(a.get("sessions") or [a.get("sessionId")]) if counsellor else None
+    return {"alert": {**a, "id": alert_id}, "lines": lines, "voiceResearch": research,
             "crisisTeamPhone": config.CRISIS_TEAM_NUMBER if staff and urgent else "",
             "person": {"name": prof.get("name"), "callback": prof.get("phone", "") if staff and urgent else "",
                        "trusted": (f"{prof.get('trustedName', '')} · {prof.get('trustedPhone')}" if prof.get("trustedPhone") else "") if staff and urgent else "", "focusAreas": [content.AREA_NAMES.get(x, x) for x in prof.get("focusAreas", [])],

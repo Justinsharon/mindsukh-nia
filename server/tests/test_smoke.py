@@ -135,3 +135,20 @@ def test_booking_offers_times_and_books_only_the_one_picked():
     assert r["booked"] is True
     assert care.cancel("u-pick", r["booking_id"]) is True
     assert not care.booked("u-pick")
+
+
+def test_voice_research_is_counsellor_only_and_forgettable():
+    from fastapi.testclient import TestClient
+    import main
+    from nia import config, store, voice_research
+    assert voice_research.enabled_for("nobody") is False  # off unless the flag, the service and consent are all there
+    store.set("users/emp-vr", {"role": "employee", "consent": {"voiceResearch": True}})
+    store.set("users/couns-vr", {"role": "counsellor"})
+    store.set("alerts/al-vr", {"uid": "emp-vr", "sessionId": "s-vr", "route": "counsellor", "status": "open"})
+    voice_research.save("emp-vr", "s-vr", {"depression": 1, "anxiety": 2}, "mixed")
+    c = TestClient(main.app)
+    emp = c.get("/api/alerts/al-vr", headers={"Authorization": "Bearer dev:emp-vr"}).json()
+    cou = c.get("/api/alerts/al-vr", headers={"Authorization": "Bearer dev:couns-vr"}).json()
+    assert emp.get("voiceResearch") is None and "depression" not in str(emp)
+    assert cou["voiceResearch"]["depression"] == 1
+    assert voice_research.forget("emp-vr") == 1 and voice_research.for_sessions(["s-vr"]) is None

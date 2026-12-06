@@ -227,3 +227,11 @@ Suggested cut (≈100 s): sign-in (5 s) → Nia voice in Hinglish (25 s) → "ta
 | `ICE_SERVERS` | empty | JSON list of extra WebRTC servers, e.g. `[{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]`. Without a TURN relay, counsellor and crisis-team calls can fail or stutter on mobile data. |
 | `CHAT_THINKING` | `low` | Thinking level for Nia's typed chat (`minimal`, `low`, `medium`, `high`, or empty for the model default). Lower is faster. |
 | `FAST_THINKING` | `minimal` | Thinking level for triage, context cards, rankings and HR answers. |
+
+## Voice research: Kintsugi DAM in shadow mode (optional)
+
+1. `scripts/deploy_voice.sh` builds the private `mindsukh-voice` service (DAM baked into the image, scales to zero, 2 vCPU / 4 GiB) and lets only the app's service account call it. It also sets `VOICE_RESEARCH_URL` on the app.
+2. After your clinical lead approves the consent wording: `gcloud run services update mindsukh --region asia-south1 --update-env-vars VOICE_RESEARCH=true`. The optional research checkbox then appears on the consent screen and in Profile.
+3. Add `VOICE_RESEARCH` and `VOICE_RESEARCH_URL` to `server/.env` so a later `scripts/deploy.sh` keeps them.
+
+Results are visible only to counsellors in the alert view; switching research off in Profile, or "forget me", deletes them.

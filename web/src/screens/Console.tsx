@@ -60,6 +60,7 @@ export function AlertView() {
       <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div className="panel ink"><div className="k" style={{ color: "#F4C4A1" }}>Context card · written by Nia</div><p className="serif" style={{ fontSize: 21, lineHeight: 1.35, margin: "8px 0 0" }}>{a.contextCard || a.reason}</p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}><span className="pill">Route · {a.route}</span><span className="pill">{a.language}</span>{a.tone && <span className="pill" title={a.tone.notes}>Sounds · {a.tone.tone}</span>}{d.person?.focusAreas?.map((f: string) => <span key={f} className="pill">{f}</span>)}</div></div>
+        {d.voiceResearch && <VoiceResearch v={d.voiceResearch} />}
         {a.tone?.notes && <div className="panel"><div className="k">How they sound · Gemini read of voice tone</div><p style={{ margin: "6px 0" }}>{a.tone.notes}</p><div style={{ fontSize: 13, color: "#56615A" }}>Energy {a.tone.energy} · pace {a.tone.pace}. A hint, not an assessment. Audio is not stored.</div></div>}
         {a.quote && <div className="panel"><div className="k">Why this route</div><p style={{ borderLeft: "4px solid #B5473A", paddingLeft: 12 }}>“{a.quote}”</p><div style={{ fontSize: 13, color: "#56615A" }}>Route set by {a.by === "triage" ? "triage + phrase check" : "Nia"}. No risk score is used.</div></div>}
         {a.left && <div className="panel" role="alert" style={{ border: "2px solid #B5473A", background: "#F7E5E2" }}><b style={{ color: "#7A2A20" }}>Left during crisis{a.leftAt ? `, ${Math.round((Date.now() / 1000 - a.leftAt) / 60)} min ago` : ""}</b><div style={{ fontSize: 14, marginTop: 4 }}>{d.person?.callback ? <>Call them back: <a href={`tel:${d.person.callback}`}><b>{d.person.callback}</b></a> (shared with consent for exactly this).</> : "No callback number on file. If they reopen the app within 24 hours they come straight back here."}</div></div>}
@@ -227,4 +228,24 @@ function Rich({ text }: { text: string }) {
   const lines = t.split(/\n+/).map((l) => l.trim()).filter(Boolean);
   const inline = (l: string) => l.split(/(\*\*[^*]+\*\*)/g).map((part, i) => part.startsWith("**") && part.endsWith("**") ? <b key={i}>{part.slice(2, -2)}</b> : <span key={i}>{part.replace(/\*/g, "")}</span>);
   return <>{lines.map((l, i) => <p key={i} style={{ margin: i ? "6px 0 0" : 0, paddingLeft: /^(\d+\.|•)/.test(l) ? 4 : 0 }}>{inline(l)}</p>)}</>;
+}
+
+
+/** Kintsugi DAM shadow result. Counsellors only, never the employee or HR. A research signal, not a diagnosis. */
+function VoiceResearch({ v }: { v: any }) {
+  const dep = ["No signs (PHQ-9 range 0–9)", "Signs in the PHQ-9 10–14 range", "Signs in the PHQ-9 15+ range"][v.depression] ?? "—";
+  const anx = ["No signs (GAD-7 range 0–4)", "Signs in the GAD-7 5–9 range", "Signs in the GAD-7 10–14 range", "Signs in the GAD-7 15+ range"][v.anxiety] ?? "—";
+  const tone = (n: number) => (n >= 2 ? "#9A3B2F" : n === 1 ? "#8E6418" : "#2E4A3A");
+  const english = v.language === "en";
+  return <div className="panel" style={{ borderLeft: "3px solid #8E6418" }}>
+    <div className="k">Voice research signal · Kintsugi DAM · clinicians only</div>
+    <div style={{ display: "grid", gap: 6, margin: "8px 0" }}>
+      <div><b style={{ color: tone(v.depression) }}>Depression:</b> {dep}</div>
+      <div><b style={{ color: tone(v.anxiety) }}>Anxiety:</b> {anx}</div>
+    </div>
+    <div style={{ fontSize: 13, color: "#56615A", lineHeight: 1.45 }}>
+      Shadow mode, from {v.seconds ?? 30} s of their speech. {english ? "" : "This person talks in Hindi or a mix: the model is English-trained and unvalidated here, so treat this with extra caution. "}
+      A screening signal to inform your own assessment, never a diagnosis. Not shown to the person or their employer. Audio was not stored.
+    </div>
+  </div>;
 }

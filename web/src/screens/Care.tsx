@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, logout, me, type Me } from "../lib/api";
+import { api, config, logout, me, type Me } from "../lib/api";
 import { Phone, Top, Dock, Ic, A, COVERS } from "../ui";
 
 const TAG: Record<string, [string, string]> = { counsellor: ["PRIYA", "rgba(143,179,154,.28)"], you: ["YOU", "rgba(251,246,240,.16)"], nia: ["NIA", "rgba(244,196,161,.24)"] };
@@ -137,6 +137,8 @@ export function Goals() {
 export function Profile() {
   const nav = useNavigate(); const [u, setU] = useState<any>(null); const [r, setR] = useState<any>(null); const [edit, setEdit] = useState(false);
   const [tn, setTn] = useState(""); const [tp, setTp] = useState(""); const [msg, setMsg] = useState("");
+  const [canResearch, setCanResearch] = useState(false);
+  useEffect(() => { config().then((c: any) => setCanResearch(!!c.voiceResearch)).catch(() => {}); }, []);
   useEffect(() => { me().then((x: any) => { setU(x); setTn(x?.trustedName || ""); setTp(x?.trustedPhone || ""); }); api("/api/recommend").then(setR); }, []);
   const save = async (body: any) => { await api("/api/profile", body, "PUT"); setU((x: any) => ({ ...x, ...body, consent: body.language ? { ...x.consent, language: body.language } : x.consent })); };
   const toggle = (k: string, def = true) => { const v = !(u?.[k] ?? def); save({ [k]: v }); };
@@ -155,6 +157,7 @@ export function Profile() {
         <Row label="Nia's voice" value="Calm · female" />
         <Row label="Nia remembers past calls" value={<Sw on={u?.remember ?? true} />} onClick={() => toggle("remember")} />
         <Row label="Evening check-in reminder" value={<Sw on={u?.reminder ?? true} />} onClick={() => toggle("reminder")} />
+        {canResearch && <Row label="Voice research (optional)" value={<Sw on={!!u?.consent?.voiceResearch} />} onClick={async () => { const v = !u?.consent?.voiceResearch; if (!v && !confirm("Switch off voice research? Every research result kept so far will be deleted.")) return; await api("/api/profile", { voiceResearch: v }, "PUT"); setU((x: any) => ({ ...x, consent: { ...(x?.consent || {}), voiceResearch: v } })); }} />}
       </div>
       <div className="glass" style={{ paddingTop: 6 }}>
         <Row label="Download my data" value="›" onClick={exportData} />

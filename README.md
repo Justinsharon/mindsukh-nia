@@ -91,7 +91,7 @@ Firebase Auth handles sign-in; Firestore rules deny all client access, so every 
 |---|---|
 | Live Hinglish voice, triage, RAG, tool calls, counsellor and crisis-team joins, booking, care plans, Hindi audio, HR aggregates, CI/CD | **Tele-MANAS is played by our own crisis team**; the real 14416 is never dialled. Guided meditations from UCLA Mindful and the Free Mindfulness Project are non-commercial and used for the demo only. `DEMO_MODE` lets judges pick any persona without an account. |
 
-The knowledge base and the crisis protocol (`server/kb/M00`) are drafts awaiting our psychiatrist's sign-off. The Kintsugi DAM work in `research/kintsugi_dam/` is research groundwork for our own Indian-language voice model and **does not run in the app**; voice tone today comes from Gemini.
+The knowledge base and the crisis protocol (`server/kb/M00`) are drafts awaiting our psychiatrist's sign-off. Voice tone in the app comes from Gemini. **Kintsugi DAM** (Apache-2.0) is hosted as a private research service in **shadow mode**, off by default: only for people who opt in, about 30 seconds of one call scored in memory, results visible only to their counsellor as a research signal, never to the employee or HR. It is English-trained and unvalidated for Hindi and Hinglish; `research/kintsugi_dam/` has the evaluation and fine-tuning groundwork.
 
 ## Try it in 2 minutes
 
@@ -118,7 +118,8 @@ The knowledge base and the crisis protocol (`server/kb/M00`) are drafts awaiting
 | `server/tests/` | 11 offline tests run in CI |
 | `web/` | React + TypeScript PWA, responsive for phone and laptop |
 | `scripts/` | Setup, deploy, RAG build, audio/video generation, evals |
-| `research/kintsugi_dam/` | Research only, not in the app |
+| `voice/` | Kintsugi DAM scoring service (private Cloud Run, shadow mode) |
+| `research/kintsugi_dam/` | DAM evaluation and fine-tuning groundwork, and the data protocol |
 
 ## Run it yourself
 

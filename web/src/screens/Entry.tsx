@@ -39,6 +39,8 @@ export function Finish() {
 
 export function Consent() {
   const nav = useNavigate(); const [lang, setLang] = useState("mixed"); const [tone, setTone] = useState(true); const [phone, setPhone] = useState("");
+  const [research, setResearch] = useState(false); const [canResearch, setCanResearch] = useState(false);
+  useEffect(() => { config().then((c: any) => setCanResearch(!!c.voiceResearch)).catch(() => {}); }, []);
   const items = [["Nia is an AI companion, not a doctor.", "It listens, suggests short self-help exercises and connects you to real counsellors. It never diagnoses."],
     ["Your employer sees totals only.", "Never your name, your words or your sessions. Groups under 10 people are hidden."],
     ["Your conversations stay with MindSukh.", "Transcripts help Nia remember you. If a counsellor joins, Nia takes notes for them only. You can delete everything any time."],
@@ -52,10 +54,12 @@ export function Consent() {
       <div className="row">{[["en", "English"], ["hi", "हिंदी"], ["mixed", "Both, mixed"]].map(([k, l]) => <button key={k} className={"chip grow" + (lang === k ? " on" : "")} onClick={() => setLang(k)}>{l}</button>)}</div>
       <label className="glass row" style={{ cursor: "pointer", marginTop: 12 }}><input type="checkbox" checked={tone} onChange={(e) => setTone(e.target.checked)} style={{ width: 24, height: 24 }} />
         <span className="grow small"><b>Let Nia notice how I sound.</b> <span className="muted">If a counsellor joins, they see a few plain words like “tired, speaking slowly”. Your voice recording is never saved, and it is never a score.</span></span></label>
+      {canResearch && <label className="glass row" style={{ cursor: "pointer" }}><input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} style={{ width: 24, height: 24 }} />
+        <span className="grow small"><b>Help us research voice signals</b> <span className="muted">(optional). A research model listens to about 30 seconds of one call. The result goes only to your MindSukh counsellor, never to you as a label and never to your employer. Your recording is not saved, and you can switch this off any time in your profile, which deletes the results.</span></span></label>}
       <div className="glass" style={{ display: "flex", flexDirection: "column", gap: 8 }}><label className="small" htmlFor="cb"><b>Phone number for an urgent callback</b> <span className="muted">(optional)</span></label>
         <input id="cb" className="field" type="tel" inputMode="tel" autoComplete="tel" placeholder="+91 …" value={phone} onChange={(e) => setPhone(e.target.value)} />
         <span className="small muted">Only used if you're in a crisis conversation that drops, so our crisis team can call you back. Never shared with your employer.</span></div>
     </div>
-    <div className="foot"><button className="btn p" onClick={async () => { await api("/api/consent", { language: lang, voiceTone: tone, phone }); nav("/onboarding"); }}>I understand, continue</button></div>
+    <div className="foot"><button className="btn p" onClick={async () => { await api("/api/consent", { language: lang, voiceTone: tone, phone, voiceResearch: research }); nav("/onboarding"); }}>I understand, continue</button></div>
   </Phone>;
 }
