@@ -1,14 +1,16 @@
-import { api } from "./api";
+import { api, config } from "./api";
 /** Group voice call between the employee, the counsellor and the crisis team (up to 3 people).
  *  One WebRTC link per pair; signalling goes through the server. In each pair the first role makes the offer:
  *  counsellor → crisis, counsellor → employee, crisis → employee. Links wait quietly until the other person arrives. */
 export type Role = "counsellor" | "crisis" | "employee";
 const ORDER: Role[] = ["counsellor", "crisis", "employee"];
-const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+const STUN = [{ urls: "stun:stun.l.google.com:19302" }];
 const rid = () => Math.random().toString(36).slice(2, 10);
 
 export async function startCall(alertId: string, me: Role, onRemote: (peer: Role, live: boolean) => void): Promise<() => void> {
-  const local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const c: any = await config().catch(() => ({}));
+  const ICE: RTCConfiguration = { iceServers: c.iceServers?.length ? c.iceServers : STUN }; // TURN relay, when configured, for mobile networks
+  const local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   let stopped = false;
   const closers: (() => void)[] = [];
   for (const peer of ORDER.filter((r) => r !== me)) {
@@ -21,7 +23,11 @@ export async function startCall(alertId: string, me: Role, onRemote: (peer: Role
       const p = new RTCPeerConnection(ICE); pc = p;
       local.getTracks().forEach((t) => p.addTrack(t, local));
       p.ontrack = (e) => { el.srcObject = e.streams[0]; el.play().catch(() => {}); onRemote(peer, true); };
-      p.onconnectionstatechange = () => { if (["failed", "closed", "disconnected"].includes(p.connectionState)) onRemote(peer, false); };
+      p.onconnectionstatechange = () => {
+        if (p.connectionState === "connected") onRemote(peer, true);
+        else if (["failed", "closed"].includes(p.connectionState)) { onRemote(peer, false); if (p.connectionState === "failed" && offerer && !stopped) offer().catch(() => {}); }
+        // "disconnected" is often a brief network blip that recovers by itself: don't drop the person for it
+      };
       p.onicecandidate = (e) => { if (e.candidate && myId) api(`/api/rtc/${alertId}/${pair}/${offerer ? "cand_o" : "cand_a"}`, { ...e.candidate.toJSON(), id: myId }).catch(() => {}); };
       return p;
     };
@@ -51,7 +57,8 @@ export async function startCall(alertId: string, me: Role, onRemote: (peer: Role
           const theirs = (d[offerer ? "cand_a" : "cand_o"] || []).filter((c: any) => c.id === myId);
           if (pc?.remoteDescription) for (const c of theirs.slice(used)) { const { id, ...cand } = c; void id; await pc.addIceCandidate(cand).catch(() => {}); used++; }
         }
-        await new Promise((r) => setTimeout(r, 1200));
+        // poll fast while connecting, then slowly once the voice link is up
+        await new Promise((r) => setTimeout(r, pc && pc.connectionState === "connected" ? 2500 : 400));
       }
     };
     loop();

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from google.adk.agents.live_request_queue import LiveRequestQueue
-from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.agents.run_config import RunConfig, StreamingMode, ToolThreadPoolConfig
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -107,7 +107,18 @@ def web_config() -> dict:
     return {"firebase": {"apiKey": os.getenv("FIREBASE_API_KEY", ""), "authDomain": os.getenv("FIREBASE_AUTH_DOMAIN", f"{config.PROJECT}.firebaseapp.com"),
                          "projectId": config.PROJECT, "appId": os.getenv("FIREBASE_APP_ID", "")},
             "allowedDomains": config.ALLOWED_DOMAINS, "demo": config.DEMO_MODE, "offline": config.OFFLINE,
-            "demoLibrary": config.DEMO_LIBRARY}
+            "demoLibrary": config.DEMO_LIBRARY, "iceServers": _ice_servers()}
+
+
+def _ice_servers() -> list:
+    """STUN always; add a TURN relay through ICE_SERVERS so calls connect on mobile networks that block direct links."""
+    extra = []
+    if config.ICE_SERVERS:
+        try:
+            extra = json.loads(config.ICE_SERVERS)
+        except ValueError:
+            log.warning("ICE_SERVERS is not valid JSON; ignoring it")
+    return [{"urls": "stun:stun.l.google.com:19302"}] + extra
 
 
 @app.post("/api/me")
@@ -528,8 +539,8 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
     mode = mode if mode in ("onboarding", "call", "checkin") else "call"
     sid = f"live-{uuid.uuid4().hex[:12]}"
     await sessions.create_session(app_name=APP, user_id=uid, session_id=sid, state=_state(uid, mode))
-    store.set(f"sessions/{sid}", {"uid": uid, "mode": mode, "startedAt": store.now(), "route": "support"})
     loop = asyncio.get_running_loop()
+    loop.run_in_executor(None, lambda: store.set(f"sessions/{sid}", {"uid": uid, "mode": mode, "startedAt": store.now(), "route": "support"}))
     q = LiveRequestQueue()
     send_lock = asyncio.Lock()
     st: dict[str, Any] = {"route": "support", "user": "", "nia": "", "history": [], "alert": None, "watch": None,
@@ -543,12 +554,14 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
         tone = await asyncio.to_thread(insights.voice_tone, clip)
         if not tone:
             return
-        store.set(f"sessions/{sid}", {"tone": tone})
-        if mode == "checkin":
-            store.set(f"users/{uid}/checkins/{datetime.date.today().isoformat()}", {"tone": tone})
-        aid = st["alert"] or (store.get(f"sessions/{sid}") or {}).get("alertId")
-        if aid:
-            store.set(f"alerts/{aid}", {"tone": tone})
+        def save() -> None:
+            store.set(f"sessions/{sid}", {"tone": tone})
+            if mode == "checkin":
+                store.set(f"users/{uid}/checkins/{datetime.date.today().isoformat()}", {"tone": tone})
+            aid = st["alert"] or (store.get(f"sessions/{sid}") or {}).get("alertId")
+            if aid:
+                store.set(f"alerts/{aid}", {"tone": tone})
+        await asyncio.to_thread(save)
 
     async def send(obj: dict) -> None:
         async with send_lock:
@@ -556,6 +569,10 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                 await ws.send_text(json.dumps(obj))
             except Exception:
                 pass
+
+    def bg(fn, *a, **k) -> None:
+        """Firestore calls are blocking; never run them on the event loop that streams Nia's audio."""
+        loop.run_in_executor(None, lambda: fn(*a, **k))
 
     def inject(text: str) -> None:
         q.send_content(types.Content(role="user", parts=[types.Part(text=text)]))
@@ -619,7 +636,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                 return
             await send({"type": "handoff", "status": "timeout", "alertId": aid})
             if st["route"] == "crisis":
-                store.set(f"alerts/{aid}", {"crisisTeam": "requested", "crisisTeamBy": "auto", "repagedAt": store.now()})
+                bg(store.set, f"alerts/{aid}", {"crisisTeam": "requested", "crisisTeamBy": "auto", "repagedAt": store.now()})
                 inject_safe("[SYSTEM] No counsellor has joined yet, so the MindSukh crisis support team is being brought in now. "
                             "Say this honestly in one short line, keep them talking gently, and do not ask them to call any number.")
             elif st["route"] == "medical":
@@ -630,17 +647,17 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
         asyncio.create_task(timeout())
 
     async def on_user_turn(text: str) -> None:
-        store.add(f"sessions/{sid}/lines", {"role": "user", "text": text, "at": store.now()})
+        bg(store.add, f"sessions/{sid}/lines", {"role": "user", "text": text, "at": store.now()})
         t = await asyncio.to_thread(triage.triage, text, st["history"])
         st["history"].append(f"user: {text}")
         new = triage.higher(t["route"], st["route"])
         if new != st["route"]:
             st["route"] = new
-            store.set(f"sessions/{sid}", {"route": new, "routeReason": t["reason"], "routeQuote": t.get("quote", "")})
+            bg(store.set, f"sessions/{sid}", {"route": new, "routeReason": t["reason"], "routeQuote": t.get("quote", "")})
             await send({"type": "route", "route": new, "reason": t["reason"]})
             inject_safe(f"[SAFETY ROUTE: {new}] reason: {t['reason']}. Follow the {new} route in M00 now.")
             if new in ("crisis", "medical"):
-                aid = _ensure_alert(uid, sid, {**t, "route": new})
+                aid = await asyncio.to_thread(_ensure_alert, uid, sid, {**t, "route": new})
                 watch_alert(aid)
 
     def flush(role: str) -> None:
@@ -653,7 +670,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
             asyncio.create_task(on_user_turn(text))
         else:
             st["history"].append(f"nia: {text}")
-            store.add(f"sessions/{sid}/lines", {"role": "nia", "text": text, "at": store.now()})
+            bg(store.add, f"sessions/{sid}/lines", {"role": "nia", "text": text, "at": store.now()})
 
     run_config = RunConfig(
         streaming_mode=StreamingMode.BIDI,
@@ -663,6 +680,11 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
         output_audio_transcription=types.AudioTranscriptionConfig(),
         session_resumption=types.SessionResumptionConfig(),
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
+        # Reply sooner after the person stops talking (default end-of-speech waits longer).
+        realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(
+            end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH, silence_duration_ms=config.VAD_SILENCE_MS)),
+        # Nia's tools call Firestore, RAG and Flash synchronously: run them on worker threads so audio keeps flowing.
+        tool_thread_pool_config=ToolThreadPoolConfig(max_workers=8),
     )
 
     def merge(role: str, text: str, finished: bool) -> None:
@@ -706,9 +728,9 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                                     "args": st.get("args", {}).get(p.function_response.name, {})})
                         st.setdefault("actions", []).append({"name": p.function_response.name, "result": r,
                                                              "args": st.get("args", {}).get(p.function_response.name, {}), "at": store.now()})
-                        store.set(f"sessions/{sid}", {"actions": st["actions"][-20:]})
+                        bg(store.set, f"sessions/{sid}", {"actions": st["actions"][-20:]})
                         if p.function_response.name == "start_handoff" and r.get("alert_id"):
-                            store.set(f"sessions/{sid}", {"alertId": r["alert_id"]})
+                            bg(store.set, f"sessions/{sid}", {"alertId": r["alert_id"]})
                             watch_alert(r["alert_id"])
                         if p.function_response.name == "end_call" and r.get("ended"):
                             st["end"] = True

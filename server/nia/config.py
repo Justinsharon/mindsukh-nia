@@ -27,3 +27,6 @@ MIN_GROUP = int(os.getenv("MIN_GROUP", "10"))       # groups smaller than this a
 VOICE_TONE = os.getenv("VOICE_TONE", "true").lower() == "true"   # Gemini Flash tone read for counsellors (consent-gated)
 DEMO_LIBRARY = os.getenv("DEMO_LIBRARY", os.getenv("DEMO_MODE", "true")).lower() == "true"  # non-commercial UCLA / Free Mindfulness audio, demo only
 CRISIS_TEAM_NUMBER = os.getenv("CRISIS_TEAM_NUMBER", "")  # demo crisis team phone (kept out of the code and GitHub)
+
+VAD_SILENCE_MS = int(os.getenv("VAD_SILENCE_MS", "500"))   # pause (ms) that ends the person's turn in a live call
+ICE_SERVERS = os.getenv("ICE_SERVERS", "")              # JSON list of extra WebRTC ICE servers, e.g. a TURN relay for mobile networks
