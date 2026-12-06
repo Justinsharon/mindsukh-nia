@@ -73,7 +73,7 @@ Each step is explained below.
    ```
    Click **Open Editor** in Cloud Shell whenever you want to edit `server/.env` or any file in a browser editor.
 
-> Prefer your own laptop instead? Install the Google Cloud CLI, Node 20+ and Python 3.11+, run `gcloud auth login` and `gcloud auth application-default login`, then continue from Step 2. Everything else is the same.
+> Prefer your own laptop instead? Install the Google Cloud CLI, Node 20+ and Python 3.11+, run `gcloud auth login` and `gcloud auth application-default login`, clone the repo with `git clone https://github.com/Justinsharon/mindsukh-nia.git`, then continue from Step 2. Everything else is the same.
 
 ## Step 2 · One-time setup (5 min)
 
