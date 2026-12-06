@@ -2,7 +2,7 @@ import { initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, signInAnonymously, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink, signOut, onAuthStateChanged, type Auth } from "firebase/auth";
 
 export type Cfg = { firebase: Record<string, string>; allowedDomains: string[]; demo: boolean; offline: boolean };
-export type Me = { uid: string; name: string; role: "employee" | "counsellor" | "hr"; company?: string; consent?: unknown; onboardingDone?: boolean; focusAreas?: string[] };
+export type Me = { uid: string; name: string; role: "employee" | "counsellor" | "hr" | "crisis"; company?: string; consent?: unknown; onboardingDone?: boolean; focusAreas?: string[] };
 
 let cfg: Cfg | null = null;
 let auth: Auth | null = null;
@@ -36,9 +36,9 @@ export async function api<T = any>(path: string, body?: unknown, method?: string
   return data as T;
 }
 
-export async function demoSignIn(persona: "employee" | "counsellor" | "hr"): Promise<Me> {
+export async function demoSignIn(persona: "employee" | "counsellor" | "hr" | "crisis"): Promise<Me> {
   const c = await config();
-  if (c.offline) localStorage.setItem("ms_dev", { employee: "rohan", counsellor: "priya", hr: "anita" }[persona]);
+  if (c.offline) localStorage.setItem("ms_dev", { employee: "rohan", counsellor: "priya", hr: "anita", crisis: "crisisteam" }[persona]);
   else await signInAnonymously(auth!);
   return api<Me>("/api/me", { persona });
 }

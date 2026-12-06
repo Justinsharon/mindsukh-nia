@@ -69,6 +69,7 @@ PERSONAS = {
     "employee": {"name": "Rohan", "role": "employee", "company": "Acme Tech"},
     "counsellor": {"name": "Priya Menon", "role": "counsellor", "company": "MindSukh"},
     "hr": {"name": "Anita (HR)", "role": "hr", "company": "Acme Tech"},
+    "crisis": {"name": "Crisis team", "role": "crisis", "company": "MindSukh"},
 }
 
 
@@ -124,8 +125,11 @@ async def me(req: Request) -> dict:
 @app.post("/api/consent")
 async def consent(req: Request) -> dict:
     who = bearer(req); body = await req.json()
+    phone = "".join(ch for ch in str(body.get("phone", "")) if ch.isdigit() or ch == "+")[:16]
     store.set(f"users/{who['uid']}", {"consent": {"at": store.now(), "language": body.get("language", "mixed"),
-                                                   "voiceTone": bool(body.get("voiceTone", True))}})
+                                                   "voiceTone": bool(body.get("voiceTone", True))},
+                                      # optional; only shown to the care team on a crisis or medical alert
+                                      "phone": phone if len(phone.lstrip("+")) >= 10 else ""})
     return {"ok": True}
 
 
@@ -167,20 +171,37 @@ async def feedback(req: Request) -> dict:
 # ---------------------------------------------------------------- counsellor + HR
 @app.post("/api/alerts/{alert_id}/{action}")
 async def alert_action(alert_id: str, action: str, req: Request) -> dict:
-    who = bearer(req); need_role(who["uid"], "counsellor")
+    who = bearer(req)
+    role = role_of(who["uid"])
     a = store.get(f"alerts/{alert_id}")
     if not a:
         raise HTTPException(404, "No such alert")
+    body = {}
+    try:
+        body = await req.json()
+    except Exception:
+        pass
     me_doc = store.get(f"users/{who['uid']}") or {}
+    if action == "crisisjoin":  # the crisis support team joins the live call
+        need_role(who["uid"], "crisis")
+        store.set(f"alerts/{alert_id}", {"crisisTeam": "joined", "crisisJoinedAt": store.now(),
+                                         "crisisSecondsToJoin": round(store.now() - (a.get("crisisRequestedAt") or a.get("repagedAt") or a.get("createdAt", store.now())))})
+        return {"ok": True}
+    need_role(who["uid"], "counsellor")
     if action == "join":
         store.set(f"alerts/{alert_id}", {"status": "joined", "counsellor": me_doc.get("name", "Counsellor"),
                                          "counsellorUid": who["uid"], "joinedAt": store.now(),
                                          "secondsToJoin": round(store.now() - a.get("createdAt", store.now()))})
-    elif action == "telemanas":  # demo: a simulated Tele-MANAS participant, never the real 14416
-        store.set(f"alerts/{alert_id}", {"telemanas": "joined_simulated", "telemanasAt": store.now()})
+    elif action in ("crisisteam", "telemanas"):  # counsellor brings in the crisis support team (demo: Tele-MANAS stand-in)
+        if a.get("crisisTeam") != "joined":
+            store.set(f"alerts/{alert_id}", {"crisisTeam": "requested", "crisisTeamBy": me_doc.get("name", "Counsellor"),
+                                             "crisisRequestedAt": store.now()})
     elif action == "close":
-        store.set(f"alerts/{alert_id}", {"status": "closed", "closedAt": store.now(),
-                                         "followUpDue": store.now() + 24 * 3600})
+        note = (body.get("note") or "").strip()
+        if a.get("route") in ("crisis", "medical") and not note:
+            raise HTTPException(400, "Add a short note before closing a crisis or medical alert")
+        store.set(f"alerts/{alert_id}", {"status": "closed", "closedAt": store.now(), "closeNote": note[:500],
+                                         "closedBy": me_doc.get("name", "Counsellor"), "followUpDue": store.now() + 24 * 3600})
         if a.get("route") in ("crisis", "medical", "counsellor") and a.get("uid"):
             store.add("bookings", {"uid": a["uid"], "counsellor": me_doc.get("name", "Priya Menon"), "status": "proposed",
                                    "reason": "Follow-up after today's conversation", "createdAt": store.now(),
@@ -188,6 +209,28 @@ async def alert_action(alert_id: str, action: str, req: Request) -> dict:
     else:
         raise HTTPException(400, "Unknown action")
     return {"ok": True}
+
+
+@app.get("/api/crisis/queue")
+def crisis_queue(req: Request) -> dict:
+    """Crisis team standby screen: alerts where a counsellor (or the 60 s timeout) asked for the crisis team."""
+    who = bearer(req); need_role(who["uid"], "crisis")
+    items = [{**a, "id": a.get("id")} for a in store.list_docs("alerts", 200)
+             if a.get("status") != "closed" and a.get("crisisTeam") in ("requested", "joined")]
+    items.sort(key=lambda a: (a.get("crisisTeam") != "requested", -(a.get("crisisRequestedAt") or a.get("repagedAt") or 0)))
+    return {"alerts": items}
+
+
+@app.get("/api/me/open-crisis")
+def open_crisis(req: Request) -> dict:
+    """If this person left a crisis or medical conversation in the last 24 h that nobody has closed, bring them back to it."""
+    who = bearer(req)
+    for a in sorted(store.list_docs("alerts", 200), key=lambda x: -x.get("createdAt", 0)):
+        if (a.get("uid") == who["uid"] and a.get("status") != "closed" and a.get("route") in ("crisis", "medical")
+                and store.now() - a.get("createdAt", 0) < 24 * 3600):
+            return {"alertId": a.get("id"), "route": a.get("route"), "counsellor": a.get("counsellor"),
+                    "status": a.get("status")}
+    return {"alertId": None}
 
 
 @app.post("/api/careplan/{uid}")
@@ -266,8 +309,8 @@ def dismiss_nudge(req: Request) -> dict:
 
 # ---------------------------------------------------------------- chat (typed Nia)
 FALLBACK = {
-    "crisis": "Thank you for telling me. I'm asking one of our counsellors to join you now, and I'm staying here. "
-              "If you might act on these thoughts or are in danger, please call 112 now. Tele-MANAS is free and open any time on 14416.",
+    "crisis": "Thank you for telling me. I'm asking one of our counsellors to join you now, and I'm staying right here with you. "
+              "You don't need to do anything else. Are you safe right now?",
     "medical": "That sounds frightening, and it needs a doctor straight away. Please call 112 now, or ask someone near you to call.",
     "counsellor": "I'm having trouble replying properly right now. Would you like to talk to one of our counsellors? Tap Talk to a person.",
     "support": "Sorry, I couldn't reply just now. Could you try again in a moment?",
@@ -298,7 +341,8 @@ async def chat(req: Request) -> dict:
     if not reply.strip():
         reply = FALLBACK.get(t["route"], FALLBACK["support"])
     store.add(f"sessions/{sid}/lines", {"role": "nia", "text": reply, "at": store.now()})
-    return {"session_id": sid, "reply": reply.strip(), "route": t["route"]}
+    aid = (store.get(f"sessions/{sid}") or {}).get("alertId")
+    return {"session_id": sid, "reply": reply.strip(), "route": t["route"], "alertId": aid}
 
 
 # ---------------------------------------------------------------- live voice
@@ -313,20 +357,14 @@ def _state(uid: str, mode: str) -> dict:
 
 
 def _ensure_alert(uid: str, sid: str, t: dict) -> str:
-    """Backstop: a crisis route always pages a human, even if the model forgets the tool."""
-    s = store.get(f"sessions/{sid}") or {}
-    if s.get("alertId"):
-        return s["alertId"]
-    prof = store.get(f"users/{uid}") or {}
-    aid = store.add("alerts", {"uid": uid, "name": prof.get("name", "Employee"), "sessionId": sid, "route": t["route"],
-                               "reason": t["reason"], "quote": t.get("quote", ""), "status": "waiting", "by": "triage",
-                               "createdAt": store.now(), "telemanas": "not_on_call", "language": "Hindi + English"})
-    store.set(f"sessions/{sid}", {"alertId": aid})
+    """Backstop: a crisis route always pages a human, even if the model forgets the tool. Same alert as Nia's tool."""
+    from nia import tools
+    aid, _ = tools.ensure_alert(uid, sid, t["route"], t.get("reason", ""), t.get("quote", ""), by="triage")
     return aid
 
 
 @app.websocket("/ws/nia")
-async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
+async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str = "") -> None:
     await ws.accept()
     try:
         who = verify(token)
@@ -341,7 +379,8 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
     q = LiveRequestQueue()
     send_lock = asyncio.Lock()
     st: dict[str, Any] = {"route": "support", "user": "", "nia": "", "history": [], "alert": None, "watch": None,
-                          "joined": False, "end": False, "pcm": bytearray(), "tones": 0}
+                          "joined": False, "end": False, "pcm": bytearray(), "tones": 0,
+                          "speaking": False, "pending": [], "crisis_team": False}
     tone_ok = config.VOICE_TONE and (store.get(f"users/{uid}") or {}).get("consent", {}).get("voiceTone", True)
 
     async def analyse_tone(clip: bytes) -> None:
@@ -367,6 +406,21 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
     def inject(text: str) -> None:
         q.send_content(types.Content(role="user", parts=[types.Part(text=text)]))
 
+    def inject_safe(text: str) -> None:
+        """System notes interrupt Nia mid-sentence, so hold them until she finishes speaking (max ~6 s)."""
+        if not st["speaking"]:
+            inject(text); return
+        st["pending"].append(text)
+
+        async def fallback() -> None:
+            await asyncio.sleep(6)
+            flush_pending()
+        asyncio.create_task(fallback())
+
+    def flush_pending() -> None:
+        while st["pending"]:
+            inject(st["pending"].pop(0))
+
     def watch_alert(aid: str) -> None:
         if st["watch"]:
             return
@@ -378,17 +432,47 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
                 st["joined"] = True
                 asyncio.run_coroutine_threadsafe(send({"type": "handoff", "status": "joined", "alertId": aid,
                                                         "counsellor": a.get("counsellor", "Priya Menon")}), loop)
-                loop.call_soon_threadsafe(inject, f"[SYSTEM] Counsellor joined: {a.get('counsellor', 'Priya Menon')}. "
-                                                  "Introduce them in one short line, then stay quiet unless spoken to.")
-            if a.get("telemanas") == "joined_simulated":
-                asyncio.run_coroutine_threadsafe(send({"type": "telemanas", "status": "joined_simulated"}), loop)
+                loop.call_soon_threadsafe(inject_safe, f"[SYSTEM] Counsellor joined: {a.get('counsellor', 'Priya Menon')}. "
+                                                       "Introduce them in one short line, then stay quiet unless spoken to.")
+            ct = a.get("crisisTeam", "none")
+            if ct in ("requested", "joined"):
+                asyncio.run_coroutine_threadsafe(send({"type": "crisis_team", "status": ct, "alertId": aid}), loop)
+            if ct == "joined" and not st["crisis_team"]:
+                st["crisis_team"] = True
+                if not st["joined"]:  # crisis team arrived before any counsellor: they take over the call
+                    st["joined"] = True
+                    asyncio.run_coroutine_threadsafe(send({"type": "handoff", "status": "joined", "alertId": aid,
+                                                            "counsellor": "MindSukh crisis team"}), loop)
+                    loop.call_soon_threadsafe(inject_safe, "[SYSTEM] The MindSukh crisis support team has joined. "
+                                                           "Introduce them in one short line, then stay quiet unless spoken to.")
+            if a.get("status") == "closed":
+                asyncio.run_coroutine_threadsafe(send({"type": "handoff", "status": "closed", "alertId": aid}), loop)
         st["watch"] = store.watch(f"alerts/{aid}", on_change)
+
+        async def poll() -> None:  # backup for the Firestore listener: re-read the alert every 3 s
+            while not st["end"]:
+                await asyncio.sleep(3)
+                a = await asyncio.to_thread(store.get, f"alerts/{aid}")
+                if a:
+                    on_change(a)
+                if a and a.get("status") == "closed":
+                    return
+        asyncio.create_task(poll())
 
         async def timeout() -> None:
             await asyncio.sleep(config.HANDOFF_TIMEOUT_S)
-            if not st["joined"]:
-                await send({"type": "handoff", "status": "timeout", "alertId": aid})
-                inject("[SYSTEM] No counsellor has joined yet. Say so honestly, give Tele-MANAS 14416 and 112, and keep talking with them.")
+            if st["joined"]:
+                return
+            await send({"type": "handoff", "status": "timeout", "alertId": aid})
+            if st["route"] == "crisis":
+                store.set(f"alerts/{aid}", {"crisisTeam": "requested", "crisisTeamBy": "auto", "repagedAt": store.now()})
+                inject_safe("[SYSTEM] No counsellor has joined yet, so the MindSukh crisis support team is being brought in now. "
+                            "Say this honestly in one short line, keep them talking gently, and do not ask them to call any number.")
+            elif st["route"] == "medical":
+                inject_safe("[SYSTEM] No counsellor has joined yet. Say so honestly and repeat once that they should call 112 now.")
+            else:
+                inject_safe("[SYSTEM] No counsellor has joined yet. Say so honestly, keep talking with them, and offer to book "
+                            "a session with book_session if they would like.")
         asyncio.create_task(timeout())
 
     async def on_user_turn(text: str) -> None:
@@ -400,7 +484,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
             st["route"] = new
             store.set(f"sessions/{sid}", {"route": new, "routeReason": t["reason"], "routeQuote": t.get("quote", "")})
             await send({"type": "route", "route": new, "reason": t["reason"]})
-            inject(f"[SAFETY ROUTE: {new}] reason: {t['reason']}. Follow the {new} route in M00 now.")
+            inject_safe(f"[SAFETY ROUTE: {new}] reason: {t['reason']}. Follow the {new} route in M00 now.")
             if new in ("crisis", "medical"):
                 aid = _ensure_alert(uid, sid, {**t, "route": new})
                 watch_alert(aid)
@@ -456,6 +540,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
                 for p in ev.content.parts:
                     if p.inline_data and p.inline_data.data and "audio" in (p.inline_data.mime_type or ""):
                         if not st["joined"]:
+                            st["speaking"] = True
                             await send({"type": "audio", "data": base64.b64encode(p.inline_data.data).decode()})
                     if p.function_call:
                         await send({"type": "tool", "name": p.function_call.name, "args": dict(p.function_call.args or {})})
@@ -468,10 +553,13 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
                         if p.function_response.name == "end_call" and r.get("ended"):
                             st["end"] = True
             if ev.interrupted:
-                st["nia"] = ""
+                st["nia"] = ""; st["speaking"] = False
                 await send({"type": "interrupted"})
+                flush_pending()
             if ev.turn_complete:
                 flush("user"); flush("nia")
+                st["speaking"] = False
+                flush_pending()
                 await send({"type": "turn_complete"})
                 if st["end"]:
                     await asyncio.sleep(1.5)
@@ -494,7 +582,19 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
             elif msg.get("type") == "hangup":
                 return
 
-    inject(f"[SYSTEM] The session has started in {mode} mode. Greet {_state(uid, mode)['name']} warmly and begin.")
+    back = store.get(f"alerts/{resume}") if resume else None
+    if back and back.get("uid") == uid and back.get("status") != "closed":
+        # They left a crisis or medical conversation and came back: same alert, same people, no repeating themselves.
+        st["route"] = back.get("route", "crisis")
+        store.set(f"sessions/{sid}", {"alertId": resume, "route": st["route"], "resumedFrom": back.get("sessionId")})
+        store.set(f"alerts/{resume}", {"left": False, "backAt": store.now(),
+                                        "sessions": list(dict.fromkeys((back.get("sessions") or [back.get("sessionId")]) + [sid]))})
+        await send({"type": "route", "route": st["route"], "reason": "came back"})
+        watch_alert(resume)
+        inject(f"[SYSTEM] {_state(uid, mode)['name']} has come back after leaving a {st['route']} conversation earlier. "
+               "Welcome them back gently in one line, say a counsellor is being asked to join again, and stay with them.")
+    else:
+        inject(f"[SYSTEM] The session has started in {mode} mode. Greet {_state(uid, mode)['name']} warmly and begin.")
     tasks = [asyncio.create_task(downstream()), asyncio.create_task(upstream())]
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -508,8 +608,12 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call") -> None:
         q.close()
         if st["watch"]:
             st["watch"].unsubscribe()
-        st["pcm"] = bytearray()
+        st["pcm"] = bytearray(); st["end"] = True
         store.set(f"sessions/{sid}", {"endedAt": store.now()})
+        if st["alert"] and st["route"] in ("crisis", "medical"):
+            a = store.get(f"alerts/{st['alert']}") or {}
+            if a.get("status") != "closed":  # they left mid-crisis: keep it open and flag it for the care team
+                store.set(f"alerts/{st['alert']}", {"left": True, "leftAt": store.now()})
         try:
             await ws.close()
         except Exception:
@@ -529,14 +633,17 @@ def list_alerts(req: Request) -> dict:
 def get_alert(alert_id: str, req: Request) -> dict:
     who = bearer(req)
     a = store.get(f"alerts/{alert_id}")
-    if not a or (a.get("uid") != who["uid"] and role_of(who["uid"]) != "counsellor"):
+    if not a or (a.get("uid") != who["uid"] and role_of(who["uid"]) not in ("counsellor", "crisis")):
         raise HTTPException(404, "No such alert")
-    lines = store.list_docs(f"sessions/{a.get('sessionId')}/lines", 200) if role_of(who["uid"]) == "counsellor" else []
+    staff = role_of(who["uid"]) in ("counsellor", "crisis")
+    lines = [l for s_id in (a.get("sessions") or [a.get("sessionId")]) for l in store.list_docs(f"sessions/{s_id}/lines", 200)] if staff else []
     lines.sort(key=lambda l: l.get("at", 0))
-    prof = store.get(f"users/{a['uid']}") or {} if role_of(who["uid"]) == "counsellor" else {}
-    plan = store.get(f"carePlans/{a['uid']}") or {} if role_of(who["uid"]) == "counsellor" else {}
+    prof = (store.get(f"users/{a['uid']}") or {}) if staff else {}
+    plan = (store.get(f"carePlans/{a['uid']}") or {}) if staff else {}
+    urgent = a.get("route") in ("crisis", "medical")
     return {"alert": {**a, "id": alert_id}, "lines": lines,
-            "person": {"name": prof.get("name"), "focusAreas": [content.AREA_NAMES.get(x, x) for x in prof.get("focusAreas", [])],
+            "crisisTeamPhone": config.CRISIS_TEAM_NUMBER if staff and urgent else "",
+            "person": {"name": prof.get("name"), "callback": prof.get("phone", "") if staff and urgent else "", "focusAreas": [content.AREA_NAMES.get(x, x) for x in prof.get("focusAreas", [])],
                        "answers": {k: v.get("summary") for k, v in prof.get("answers", {}).items()}}, "plan": plan}
 
 
@@ -561,32 +668,45 @@ def week(req: Request) -> dict:
     return {"days": days}
 
 
-@app.post("/api/rtc/{alert_id}/{kind}")
-async def rtc_put(alert_id: str, kind: str, req: Request) -> dict:
-    """WebRTC signalling for the counsellor <-> employee audio call (offer, answer, ICE)."""
-    who = bearer(req)
+RTC_PAIRS = ("counsellor-crisis", "counsellor-employee", "crisis-employee")
+
+
+def _rtc_auth(who: dict, alert_id: str, pair: str) -> None:
+    if pair not in RTC_PAIRS:
+        raise HTTPException(400, "Unknown pair")
     a = store.get(f"alerts/{alert_id}") or {}
-    if who["uid"] != a.get("uid") and role_of(who["uid"]) != "counsellor":
+    if who["uid"] != a.get("uid") and role_of(who["uid"]) not in ("counsellor", "crisis"):
         raise HTTPException(403, "Not your call")
+
+
+@app.post("/api/rtc/{alert_id}/{pair}/{kind}")
+async def rtc_put(alert_id: str, pair: str, kind: str, req: Request) -> dict:
+    """WebRTC signalling for the group call (employee, counsellor, crisis team): one peer link per pair.
+    The first name in the pair makes the offer. A new offer resets the link; "reset" asks the offerer for a fresh one."""
+    who = bearer(req); _rtc_auth(who, alert_id, pair)
     body = await req.json()
-    doc = store.get(f"rtc/{alert_id}") or {}
-    if kind in ("offer", "answer"):
-        doc[kind] = body
-    elif kind in ("cand_c", "cand_e"):
+    key = f"rtc/{alert_id}__{pair}"
+    if kind == "offer":
+        store.set(key, {"offer": body}, merge=False)
+        return {"ok": True}
+    if kind == "reset":
+        store.set(key, {"reset": store.now()}, merge=False)
+        return {"ok": True}
+    doc = store.get(key) or {}
+    if kind == "answer":
+        doc["answer"] = body
+    elif kind in ("cand_o", "cand_a"):
         doc.setdefault(kind, []).append(body)
     else:
         raise HTTPException(400, "Unknown kind")
-    store.set(f"rtc/{alert_id}", doc, merge=False)
+    store.set(key, doc, merge=False)
     return {"ok": True}
 
 
-@app.get("/api/rtc/{alert_id}")
-def rtc_get(alert_id: str, req: Request) -> dict:
-    who = bearer(req)
-    a = store.get(f"alerts/{alert_id}") or {}
-    if who["uid"] != a.get("uid") and role_of(who["uid"]) != "counsellor":
-        raise HTTPException(403, "Not your call")
-    return store.get(f"rtc/{alert_id}") or {}
+@app.get("/api/rtc/{alert_id}/{pair}")
+def rtc_get(alert_id: str, pair: str, req: Request) -> dict:
+    who = bearer(req); _rtc_auth(who, alert_id, pair)
+    return store.get(f"rtc/{alert_id}__{pair}") or {}
 
 
 # ---------------------------------------------------------------- web app

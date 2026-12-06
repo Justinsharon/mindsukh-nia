@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useNia } from "../lib/live";
-import { startCall } from "../lib/rtc";
+import { useNia, type Handoff } from "../lib/live";
+import { startCall, type Role } from "../lib/rtc";
 import { api } from "../lib/api";
 import { Phone, Orb, Top, Ic, A } from "../ui";
 
@@ -20,9 +20,12 @@ function TypeBox({ onSend }: { onSend: (t: string) => void }) {
     <button className="icb" aria-label="Send" style={{ background: "var(--btn)", color: "var(--forest)" }}><Ic.send /></button></form>;
 }
 
-/** Crisis and medical screens: safety mode (KB M00). Help first, no motion, copy as approved. */
-function Safety({ route, handoff, onMute }: { route: "crisis" | "medical"; handoff: { status: string; counsellor?: string; telemanas?: boolean }; onMute: () => void }) {
+/** Crisis and medical screens: safety mode (KB M00). Help first, no motion. In a crisis the person is never asked to
+ *  call anyone: Nia stays, a counsellor joins, and the counsellor brings in the crisis support team. */
+function Safety({ route, handoff, onMute, remote }: { route: "crisis" | "medical"; handoff: Handoff; onMute: () => void; remote: Partial<Record<Role, boolean>> }) {
   const joined = handoff.status === "joined";
+  const counsellorIn = joined && handoff.counsellor !== "MindSukh crisis team";
+  const team = handoff.crisisTeam || "none";
   if (route === "medical") return <Phone bg="safe">
     <div className="top"><span className="serif" style={{ fontSize: 20 }}>MindSukh</span><span className="grow" /><span className="pill" style={{ background: "var(--red)", border: "none" }}>Medical help needed</span></div>
     <div style={{ padding: "0 12px" }}><a className="call112" href="tel:112"><Ic.phone s={28} /><span><b style={{ fontSize: 22, display: "block" }}>Call 112</b>Ambulance and emergency services</span></a></div>
@@ -33,39 +36,50 @@ function Safety({ route, handoff, onMute }: { route: "crisis" | "medical"; hando
       <div className="safe-box" style={{ padding: 12 }}><b>I'm staying on the line.</b> No breathing exercises right now. Getting medical help comes first.</div>
       <div style={{ marginTop: "auto", textAlign: "center", fontSize: 13 }}>If you've taken something, call 112 and tell them what it was.</div>
     </div></Phone>;
+  const who = handoff.counsellor?.split(" ")[0] || "Priya";
+  const title = counsellorIn && team === "joined" ? `${who} and our crisis support team are with you.`
+    : counsellorIn ? `${who} is with you.`
+    : team === "joined" ? "Our crisis support team is with you."
+    : team === "requested" ? "Our crisis support team is joining. Nia is staying with you."
+    : "A counsellor is joining. Nia is staying with you.";
+  const sub = counsellorIn || team === "joined" ? "Keep talking. Nothing you've said needs repeating, and you don't need to call anyone."
+    : "Keep talking to Nia while they connect. You don't need to call anyone.";
+  const row = (av: string, bg: string, fg: string, name: string, state: string, on: boolean) =>
+    <div className="safe-row"><div className="av" style={{ background: bg, color: fg }}>{av}</div><div className="grow"><b>{name}</b><div className="small">{state}</div></div>{on && <b style={{ color: "var(--pine)", fontSize: 13 }}>Joined</b>}</div>;
   return <Phone bg="safe">
     <div className="top"><span className="serif" style={{ fontSize: 20 }}>MindSukh</span><span className="grow" /><span className="pill" style={{ border: "1.5px solid var(--cream)" }}>Crisis support</span></div>
-    <div style={{ padding: "0 12px" }}><a className="call112" href="tel:112"><Ic.alert s={26} /><span><b style={{ fontSize: 18, display: "block" }}>In danger right now? Call 112</b>Don't wait for the call to connect</span></a></div>
     <div className="safe-card" style={{ margin: 12, flex: 1 }}>
       <div className="eb">You're not alone right now</div>
-      <h1>{joined ? `${handoff.counsellor || "Priya"} is with you. ${handoff.telemanas ? "Tele-MANAS has joined." : "The crisis team is joining now."}` : "A counsellor is being asked to join. Nia is staying with you."}</h1>
-      <p>{joined ? `Keep talking to ${handoff.counsellor?.split(" ")[0] || "Priya"}. Nothing you've said needs repeating.` : handoff.status === "timeout" ? "No counsellor has joined yet. You can call Tele-MANAS on 14416, free, any time, or 112 in an emergency." : "Keep talking to Nia while they connect."}</p>
+      <h1>{title}</h1>
+      <p>{sub}</p>
       <div className="safe-box">
-        <div className="safe-row"><div className="av" style={{ background: "#F4C4A1" }}>PM</div><div className="grow"><b>{handoff.counsellor || "MindSukh counsellor"}</b><div className="small">{joined ? "MindSukh counsellor · with you" : "Being asked to join"}</div></div>{joined && <b style={{ color: "var(--pine)", fontSize: 13 }}>Joined</b>}</div>
-        <div className="safe-row"><div className="av" style={{ background: "var(--pine)", color: "var(--cream)" }}>TM</div><div className="grow"><b>Tele-MANAS crisis line</b><div className="small">{handoff.telemanas ? "Joined (demo: simulated)" : joined ? "Your counsellor can bring them in" : "14416 · free, 24×7"}</div></div></div>
-        <div className="safe-row"><div className="av" style={{ background: "#DCE6DE" }}>N</div><div className="grow"><b>Nia</b><div className="small">{joined ? "Quiet, passing notes" : "Staying with you"}</div></div></div>
+        {row("N", "#DCE6DE", "var(--forest)", "Nia", counsellorIn || team === "joined" ? "Quiet, passing notes" : "Staying with you", false)}
+        {row("PM", "#F4C4A1", "var(--forest)", counsellorIn ? handoff.counsellor! : "MindSukh counsellor", counsellorIn ? (remote.counsellor ? "With you by voice" : "Connecting audio…") : "Being asked to join", counsellorIn)}
+        {row("CT", "var(--pine)", "var(--cream)", "Crisis support team", team === "joined" ? (remote.crisis ? "With you by voice" : "Connecting audio…") : team === "requested" ? "Joining now" : "Your counsellor will bring them in", team === "joined")}
       </div>
       <div className="small" style={{ color: "#3B463F" }}>We'll only show someone as joined once they're actually on the call. Nothing about this reaches your employer.</div>
-      <div className="row" style={{ marginTop: "auto" }}><a className="btn pine grow" href="tel:14416">Call Tele-MANAS 14416</a><button className="icb" aria-label="Mute" onClick={onMute} style={{ border: "2px solid var(--pine)", color: "var(--pine)", background: "transparent" }}><Ic.mic /></button></div>
+      <div className="row" style={{ marginTop: "auto", justifyContent: "flex-end" }}><button className="icb" aria-label="Mute" onClick={onMute} style={{ border: "2px solid var(--pine)", color: "var(--pine)", background: "transparent" }}><Ic.mic /></button></div>
     </div></Phone>;
 }
 
 export function Call() {
   const [sp] = useSearchParams(); const nav = useNavigate();
   const mode = (sp.get("mode") as "call" | "checkin") || "call";
-  const n = useNia(mode);
-  const [remote, setRemote] = useState(false);
-  const audio = useRef<HTMLAudioElement>(null);
+  const resume = sp.get("resume") || "";
+  const n = useNia(mode, resume);
+  const [peers, setPeers] = useState<Partial<Record<Role, boolean>>>({});
+  const remote = !!(peers.counsellor || peers.crisis);
   useEffect(() => { n.start(); }, []); // eslint-disable-line
-  useEffect(() => {
-    if (n.handoff.status !== "joined" || !n.handoff.alertId) return;
+  const inCall = n.handoff.status === "joined" || n.handoff.crisisTeam === "joined";
+  useEffect(() => { // group voice call with the counsellor and/or crisis team once anyone has joined
+    if (!inCall || !n.handoff.alertId) return;
     let stop: (() => void) | undefined;
-    startCall(n.handoff.alertId, "employee", (s) => { if (audio.current) { audio.current.srcObject = s; audio.current.play().catch(() => {}); } setRemote(true); }).then((f) => (stop = f)).catch(() => {});
+    startCall(n.handoff.alertId, "employee", (peer, live) => setPeers((p) => ({ ...p, [peer]: live }))).then((f) => (stop = f)).catch(() => {});
     return () => stop?.();
-  }, [n.handoff.status, n.handoff.alertId]);
+  }, [inCall, n.handoff.alertId]);
   useEffect(() => { if (n.status === "ended") nav(mode === "checkin" ? "/tonight" : "/summary"); }, [n.status]); // eslint-disable-line
 
-  if (n.route === "crisis" || n.route === "medical") return <><Safety route={n.route} handoff={n.handoff} onMute={() => n.setMuted(!n.muted)} /><audio ref={audio} autoPlay /></>;
+  if (n.route === "crisis" || n.route === "medical") return <Safety route={n.route} handoff={n.handoff} remote={peers} onMute={() => n.setMuted(!n.muted)} />;
   const joined = n.handoff.status === "joined";
   const state = n.status === "speaking" ? "speaking" : n.status === "listening" ? "listening" : "idle";
   return <Phone bg="sky">
@@ -85,7 +99,6 @@ export function Call() {
         <button className="btn p grow" disabled={n.handoff.status !== "none"} onClick={() => n.say("Can I talk to a person, please?")}><Ic.phone />Talk to a person</button></div>
       <div className="center small muted">In crisis? Tele-MANAS 14416 · Emergency 112</div>
     </div>
-    <audio ref={audio} autoPlay />
   </Phone>;
 }
 

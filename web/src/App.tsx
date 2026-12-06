@@ -1,8 +1,8 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { SignIn, Finish, Consent } from "./screens/Entry";
 import { Call, Onboarding, Ready } from "./screens/Voice";
-import { Home, Chat, Checkin, Tonight, Player, Library, Plan, Week, Summary, Profile } from "./screens/App2";
-import { Queue, AlertView, PlanEditor, HR } from "./screens/Console";
+import { ComeBack, Home, Chat, Checkin, Tonight, Player, Library, Plan, Week, Summary, Profile } from "./screens/App2";
+import { Queue, AlertView, PlanEditor, HR, CrisisTeam } from "./screens/Console";
 
 export default function App() {
   return <BrowserRouter><Routes>
@@ -12,6 +12,6 @@ export default function App() {
     <Route path="/tonight" element={<Tonight />} /><Route path="/play/:id" element={<Player />} /><Route path="/library" element={<Library />} />
     <Route path="/plan" element={<Plan />} /><Route path="/week" element={<Week />} /><Route path="/summary" element={<Summary />} /><Route path="/me" element={<Profile />} />
     <Route path="/console" element={<Queue />} /><Route path="/console/alert/:id" element={<AlertView />} /><Route path="/console/plan/:uid" element={<PlanEditor />} />
-    <Route path="/hr" element={<HR />} />
+    <Route path="/hr" element={<HR />} /><Route path="/crisis" element={<CrisisTeam />} /><Route path="/comeback" element={<ComeBack />} />
   </Routes></BrowserRouter>;
 }

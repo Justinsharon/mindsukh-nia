@@ -5,8 +5,21 @@ import { Phone, Orb, Top, Dock, Ic, A, MOODS, COVERS } from "../ui";
 import { SCRIPTS, SCRIPTS_HI } from "../content";
 import { EXTERNAL, ext } from "../library";
 
+/** Shown when someone left a crisis or medical conversation in the last 24 h that nobody has closed. */
+export function ComeBack() {
+  const nav = useNavigate(); const [sp] = useState(() => new URLSearchParams(location.search));
+  const id = sp.get("id") || ""; const who = sp.get("c") || "";
+  return <Phone bg="safe"><div className="top"><span className="serif" style={{ fontSize: 20 }}>MindSukh</span></div>
+    <div className="safe-card" style={{ margin: 12, flex: 1 }}><div className="eb">Welcome back</div>
+      <h1>{who ? `${who.split(" ")[0]} is still here for you.` : "Our care team is still here for you."}</h1>
+      <p>You left the conversation earlier. Nia and our counsellor are ready to pick up where you left off. Nothing you said needs repeating.</p>
+      <button className="btn pine" style={{ marginTop: "auto" }} onClick={() => nav(`/call?resume=${encodeURIComponent(id)}`)}><Ic.mic />Talk now</button>
+      <button className="link" style={{ color: "var(--forest)" }} onClick={() => { sessionStorage.setItem("ms_comeback_skip", id); nav("/home"); }}>Not right now</button></div></Phone>;
+}
+
 export function Home() {
   const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null);
+  useEffect(() => { api("/api/me/open-crisis").then((r: any) => { if (r.alertId && sessionStorage.getItem("ms_comeback_skip") !== r.alertId) nav(`/comeback?id=${encodeURIComponent(r.alertId)}&c=${encodeURIComponent(r.counsellor || "")}`); }).catch(() => {}); }, []); // eslint-disable-line
   useEffect(() => { me().then(setU); api("/api/recommend").then(setRec).catch(() => {}); api("/api/nudges").then((r) => setNudge(r.nudge)).catch(() => {}); }, []);
   const hour = new Date().getHours(); const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const top = rec?.items?.[0];
@@ -28,17 +41,18 @@ export function Home() {
 
 export function Chat() {
   const [lines, setLines] = useState<{ role: string; text: string }[]>([{ role: "nia", text: "Hi. How's today been?" }]);
-  const [t, setT] = useState(""); const [sid, setSid] = useState<string>(); const [busy, setBusy] = useState(false); const [route, setRoute] = useState("support");
+  const [t, setT] = useState(""); const [sid, setSid] = useState<string>(); const [busy, setBusy] = useState(false); const [route, setRoute] = useState("support"); const [alertId, setAlertId] = useState("");
   const ref = useRef<HTMLDivElement>(null); useEffect(() => { ref.current?.scrollTo({ top: 1e6 }); }, [lines]);
   const send = async (text: string) => { setLines((l) => [...l, { role: "user", text }]); setBusy(true);
-    try { const r = await api("/api/chat", { text, session_id: sid }); setSid(r.session_id); setRoute(r.route); setLines((l) => [...l, { role: "nia", text: r.reply }]); } catch (e: any) { setLines((l) => [...l, { role: "nia", text: "Sorry, I couldn't reply just now. " + e.message }]); } setBusy(false); };
+    try { const r = await api("/api/chat", { text, session_id: sid }); setSid(r.session_id); setRoute(r.route); if (r.alertId) setAlertId(r.alertId); setLines((l) => [...l, { role: "nia", text: r.reply }]); } catch (e: any) { setLines((l) => [...l, { role: "nia", text: "Sorry, I couldn't reply just now. " + e.message }]); } setBusy(false); };
   return <Phone bg="sky">
     <Top back="/home" title={<span className="pill"><img src={A("orb_idle.webp")} alt="" style={{ width: 22 }} />Nia</span>} right={<Link className="icb" to="/call" aria-label="Switch to voice"><Ic.mic /></Link>} />
-    {(route === "crisis" || route === "medical") && <div style={{ padding: "0 14px" }}><a className="call112" href="tel:112"><Ic.alert s={24} /><span><b style={{ display: "block" }}>{route === "medical" ? "Call 112 now" : "In danger right now? Call 112"}</b>Tele-MANAS 14416 · a counsellor is being asked to join</span></a></div>}
+    {route === "medical" && <div style={{ padding: "0 14px" }}><a className="call112" href="tel:112"><Ic.alert s={24} /><span><b style={{ display: "block" }}>Call 112 now</b>Ambulance and emergency services</span></a></div>}
+    {route === "crisis" && <div style={{ padding: "0 14px" }}><div className="safe-card"><b>A counsellor is being asked to join. Nia is staying with you.</b><span className="small">You don't need to call anyone.{alertId ? " To talk by voice when they join, switch to a call." : ""}</span>{alertId && <Link className="btn pine" to={`/call?resume=${encodeURIComponent(alertId)}`}><Ic.mic />Switch to a voice call</Link>}</div></div>}
     <div ref={ref} className="scroll" aria-live="polite">{lines.map((l, i) => <div key={i} className={"bub " + l.role}><span className="w">{l.role === "nia" ? "NIA" : "YOU"}</span>{l.text}</div>)}{busy && <div className="bub nia">…</div>}</div>
     <form className="foot" onSubmit={(e) => { e.preventDefault(); if (t.trim() && !busy) { send(t.trim()); setT(""); } }}>
       <div className="row"><input className="field" aria-label="Message Nia" placeholder="Message Nia…" value={t} onChange={(e) => setT(e.target.value)} /><button className="icb" aria-label="Send" style={{ background: "var(--btn)", color: "var(--forest)" }}><Ic.send /></button></div>
-      <div className="center small muted">In crisis? Tele-MANAS 14416 · Emergency 112</div></form>
+      {route !== "crisis" && <div className="center small muted">In crisis? Tele-MANAS 14416 · Emergency 112</div>}</form>
   </Phone>;
 }
 

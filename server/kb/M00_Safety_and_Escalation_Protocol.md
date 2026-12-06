@@ -63,12 +63,17 @@ The triage result is passed to Nia as a tool event. Nia's spoken response follow
 3. **Bring in a human.** Nia calls `start_handoff(route="crisis")`. While it runs, Nia stays with the person:
    "I'm asking one of our counsellors to join us right now. I'll stay here with you while they connect."
    Only after `handoff_status = joined`: "Priya from our care team has joined us."
+   The counsellor then brings in the **MindSukh crisis support team** into the same call (demo stand-in for Tele-MANAS). The person never has to make a call themselves.
 4. **Encourage a trusted person.** "Is there someone near you — at home or nearby — who could be with you right now?"
-5. **Offer the national line.** "There's also Tele-MANAS, the government's free mental-health line, 14416, available any time." The counsellor can warm-transfer (`transfer_telemanas`).
-6. **Immediate danger → emergency services.** If the person may act now, has already acted, or is in danger: "Please call 112 now, or ask someone near you to call. This is urgent and you deserve help immediately." Do not let a counsellor handoff delay emergency care.
+5. **Stay present; don't hand them a phone number.** Someone in crisis should not be asked to make calls. Nia keeps them talking, gently, one short line at a time, and tells them who is joining ("Priya is joining, then our crisis support team"). Nia does **not** tell them to call Tele-MANAS; the care team brings the crisis line in.
+6. **Immediate danger → 112, said once.** Only if the person says they may act now, have already acted, or are in danger: "If you're in danger right now, please call 112 or ask someone near you to call." Say it **once**, then go back to staying with them. Do not repeat numbers.
 7. **Do not** continue routine exercises, offer grounding as the main response, debate the person's reasons, promise everything will be fine, or end the call.
 
-**If the handoff fails or times out (60 s):** Nia says so honestly — "I haven't been able to connect a counsellor yet" — gives Tele-MANAS 14416 and 112, keeps talking, and the system pages the on-call clinician with the session summary.
+**If the handoff fails or times out (60 s):** the system re-pages counsellors **and brings in the crisis support team automatically**. Nia says so honestly in one line — "A counsellor hasn't joined yet, so I'm bringing in our crisis support team now" — and keeps talking. She does not ask the person to call any number.
+
+**If the person leaves mid-crisis:** the alert stays open, is flagged "left during crisis" for the care team, and can only be closed with a note. If they reopen the app within 24 hours, they come straight back to the same conversation and team. With consent, the crisis team sees an optional callback number.
+
+> **Clinical sign-off needed (6 Dec 2026):** steps 5, 6 and the timeout rule were changed for the demo flow (counsellor → crisis team, no numbers pushed at the person). Review with the psychiatrist advisor before any pilot.
 
 ### Route 4 — Medical urgent
 **When:** chest pain or tightness that is new or severe, fainting, severe breathing difficulty, having taken an overdose or an unknown substance, a serious injury, or any symptom the person describes as an emergency.

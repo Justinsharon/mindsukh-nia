@@ -1,33 +1,61 @@
 import { api } from "./api";
-/** 1:1 audio between counsellor and employee. Signalling goes through the server (no direct Firestore access). */
+/** Group voice call between the employee, the counsellor and the crisis team (up to 3 people).
+ *  One WebRTC link per pair; signalling goes through the server. In each pair the first role makes the offer:
+ *  counsellor → crisis, counsellor → employee, crisis → employee. Links wait quietly until the other person arrives. */
+export type Role = "counsellor" | "crisis" | "employee";
+const ORDER: Role[] = ["counsellor", "crisis", "employee"];
 const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+const rid = () => Math.random().toString(36).slice(2, 10);
 
-export async function startCall(alertId: string, side: "counsellor" | "employee", onRemote: (s: MediaStream) => void): Promise<() => void> {
-  const pc = new RTCPeerConnection(ICE);
-  const local = await navigator.mediaDevices.getUserMedia({ audio: true });
-  local.getTracks().forEach((t) => pc.addTrack(t, local));
-  pc.ontrack = (e) => onRemote(e.streams[0]);
-  const mine = side === "counsellor" ? "cand_c" : "cand_e";
-  const theirs = side === "counsellor" ? "cand_e" : "cand_c";
-  pc.onicecandidate = (e) => { if (e.candidate) api(`/api/rtc/${alertId}/${mine}`, e.candidate.toJSON()).catch(() => {}); };
-  let used = 0, stopped = false;
-  if (side === "counsellor") {
-    const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
-    await api(`/api/rtc/${alertId}/offer`, { type: offer.type, sdp: offer.sdp });
-  }
-  const poll = async () => {
-    while (!stopped) {
-      const d: any = await api(`/api/rtc/${alertId}`).catch(() => ({}));
-      if (side === "employee" && d.offer && !pc.remoteDescription) {
-        await pc.setRemoteDescription(d.offer);
-        const ans = await pc.createAnswer(); await pc.setLocalDescription(ans);
-        await api(`/api/rtc/${alertId}/answer`, { type: ans.type, sdp: ans.sdp });
-      }
-      if (side === "counsellor" && d.answer && !pc.remoteDescription) await pc.setRemoteDescription(d.answer);
-      if (pc.remoteDescription) for (const c of (d[theirs] || []).slice(used)) { await pc.addIceCandidate(c).catch(() => {}); used++; }
-      await new Promise((r) => setTimeout(r, 1200));
+export async function startCall(alertId: string, me: Role, onRemote: (peer: Role, live: boolean) => void): Promise<() => void> {
+  const local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  let stopped = false;
+  const closers: (() => void)[] = [];
+  for (const peer of ORDER.filter((r) => r !== me)) {
+    const [a, b] = [me, peer].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y));
+    const pair = `${a}-${b}`; const offerer = me === a;
+    const el = new Audio(); el.autoplay = true;
+    let pc: RTCPeerConnection | null = null; let myId = ""; let used = 0;
+    const fresh = () => {
+      pc?.close(); used = 0;
+      const p = new RTCPeerConnection(ICE); pc = p;
+      local.getTracks().forEach((t) => p.addTrack(t, local));
+      p.ontrack = (e) => { el.srcObject = e.streams[0]; el.play().catch(() => {}); onRemote(peer, true); };
+      p.onconnectionstatechange = () => { if (["failed", "closed", "disconnected"].includes(p.connectionState)) onRemote(peer, false); };
+      p.onicecandidate = (e) => { if (e.candidate && myId) api(`/api/rtc/${alertId}/${pair}/${offerer ? "cand_o" : "cand_a"}`, { ...e.candidate.toJSON(), id: myId }).catch(() => {}); };
+      return p;
+    };
+    const offer = async () => {
+      const p = fresh(); myId = rid();
+      const o = await p.createOffer(); await p.setLocalDescription(o);
+      await api(`/api/rtc/${alertId}/${pair}/offer`, { type: o.type, sdp: o.sdp, id: myId });
+    };
+    if (offerer) await offer();
+    else { // if an old answer is sitting there (we rejoined), ask the offerer for a fresh link
+      const d: any = await api(`/api/rtc/${alertId}/${pair}`).catch(() => ({}));
+      if (d.answer) await api(`/api/rtc/${alertId}/${pair}/reset`, {}).catch(() => {});
     }
-  };
-  poll();
-  return () => { stopped = true; local.getTracks().forEach((t) => t.stop()); pc.close(); };
+    const loop = async () => {
+      while (!stopped) {
+        const d: any = await api(`/api/rtc/${alertId}/${pair}`).catch(() => null);
+        if (d) {
+          if (offerer) {
+            if (!d.offer || d.offer.id !== myId) await offer().catch(() => {});            // reset requested or overwritten
+            else if (d.answer && d.answer.id === myId && pc && !pc.remoteDescription) await pc.setRemoteDescription({ type: d.answer.type, sdp: d.answer.sdp }).catch(() => {});
+          } else if (d.offer && d.offer.id !== myId) {                                       // a new offer: answer it
+            const p = fresh(); myId = d.offer.id;
+            await p.setRemoteDescription({ type: d.offer.type, sdp: d.offer.sdp });
+            const ans = await p.createAnswer(); await p.setLocalDescription(ans);
+            await api(`/api/rtc/${alertId}/${pair}/answer`, { type: ans.type, sdp: ans.sdp, id: myId });
+          }
+          const theirs = (d[offerer ? "cand_a" : "cand_o"] || []).filter((c: any) => c.id === myId);
+          if (pc?.remoteDescription) for (const c of theirs.slice(used)) { const { id, ...cand } = c; void id; await pc.addIceCandidate(cand).catch(() => {}); used++; }
+        }
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    };
+    loop();
+    closers.push(() => { pc?.close(); el.srcObject = null; });
+  }
+  return () => { stopped = true; closers.forEach((c) => c()); local.getTracks().forEach((t) => t.stop()); };
 }

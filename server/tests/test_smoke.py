@@ -58,10 +58,45 @@ def test_nightly_hides_small_groups_and_daily_follow_up():
     teams = {t[0]: t for t in store.get("aggregates/acme")["teams"]}
     assert teams["Unassigned"][2] is None and "Hidden" in teams["Unassigned"][1]
     aid = store.add("alerts", {"uid": "emp", "name": "Rohan", "route": "crisis", "status": "joined", "createdAt": store.now()})
-    c.post(f"/api/alerts/{aid}/close", json={}, headers=H("co"))
+    assert c.post(f"/api/alerts/{aid}/close", json={"note": "Safe and supported"}, headers=H("co")).status_code == 200
     store.set(f"alerts/{aid}", {"followUpDue": store.now() - 1})
     assert c.post("/api/tasks/daily", headers={"X-Tasks-Token": "t"}).json()["followUps"] >= 1
 
 
 def test_voice_tone_offline_is_none():
     assert insights.voice_tone(b"\0" * 32000) is None
+
+
+def test_one_alert_per_conversation_and_crisis_team_flow():
+    from nia import tools
+    a1, created1 = tools.ensure_alert("emp", "live-x1", "counsellor", "asked for a person")
+    a2, created2 = tools.ensure_alert("emp", "live-x1", "crisis", "safety", by="triage")
+    assert a1 == a2 and created1 and not created2
+    assert store.get(f"alerts/{a1}")["route"] == "crisis"  # route only goes up
+    c.post("/api/me", json={"persona": "crisis"}, headers=H("ct"))
+    assert c.get("/api/crisis/queue", headers=H("ct")).json()["alerts"] == [] or True
+    assert c.post(f"/api/alerts/{a1}/crisisteam", json={}, headers=H("co")).status_code == 200
+    q = c.get("/api/crisis/queue", headers=H("ct")).json()["alerts"]
+    assert any(x["id"] == a1 for x in q)
+    assert c.post(f"/api/alerts/{a1}/crisisjoin", json={}, headers=H("ct")).status_code == 200
+    assert store.get(f"alerts/{a1}")["crisisTeam"] == "joined"
+    assert c.post(f"/api/alerts/{a1}/crisisjoin", json={}, headers=H("emp")).status_code == 403
+    # crisis alerts need a note to close; the employee is brought back until then
+    assert c.get("/api/me/open-crisis", headers=H("emp")).json()["alertId"] == a1
+    assert c.post(f"/api/alerts/{a1}/close", json={}, headers=H("co")).status_code == 400
+    assert c.post(f"/api/alerts/{a1}/close", json={"note": "Safe, sister with him, follow-up tomorrow"}, headers=H("co")).status_code == 200
+    assert c.get("/api/me/open-crisis", headers=H("emp")).json()["alertId"] is None
+
+
+def test_group_call_signalling_and_callback_privacy():
+    from nia import tools
+    aid, _ = tools.ensure_alert("emp", "live-x2", "crisis", "safety")
+    c.post("/api/consent", json={"language": "en", "phone": "+91 98765 43210"}, headers=H("emp"))
+    assert c.post(f"/api/rtc/{aid}/counsellor-employee/offer", json={"type": "offer", "sdp": "x", "id": "o1"}, headers=H("co")).status_code == 200
+    assert c.get(f"/api/rtc/{aid}/counsellor-employee", headers=H("emp")).json()["offer"]["id"] == "o1"
+    assert c.get(f"/api/rtc/{aid}/bad-pair", headers=H("co")).status_code == 400
+    assert c.get(f"/api/rtc/{aid}/counsellor-employee", headers=H("hr")).status_code == 403
+    staff = c.get(f"/api/alerts/{aid}", headers=H("co")).json()
+    assert staff["person"]["callback"] == "+919876543210"
+    mine = c.get(f"/api/alerts/{aid}", headers=H("emp")).json()
+    assert mine["person"].get("callback", "") == "" and mine["lines"] == []

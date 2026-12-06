@@ -26,3 +26,4 @@ COMPANY = os.getenv("COMPANY", "acme")
 MIN_GROUP = int(os.getenv("MIN_GROUP", "10"))       # groups smaller than this are never shown to HR
 VOICE_TONE = os.getenv("VOICE_TONE", "true").lower() == "true"   # Gemini Flash tone read for counsellors (consent-gated)
 DEMO_LIBRARY = os.getenv("DEMO_LIBRARY", os.getenv("DEMO_MODE", "true")).lower() == "true"  # non-commercial UCLA / Free Mindfulness audio, demo only
+CRISIS_TEAM_NUMBER = os.getenv("CRISIS_TEAM_NUMBER", "")  # demo crisis team phone (kept out of the code and GitHub)

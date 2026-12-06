@@ -53,6 +53,31 @@ def log_checkin(mood: str = "", stress: int = 0, sleep: str = "", goal_done: str
     return {"saved": True, "fields": list(data.keys())}
 
 
+RANK = {"support": 0, "counsellor": 1, "medical": 2, "crisis": 3}
+
+
+def alert_id_for(sid: str) -> str:
+    """One alert per conversation: Nia's tool and the safety backstop always land on the same document."""
+    return "al-" + sid.replace("/", "-")
+
+
+def ensure_alert(uid: str, sid: str, route: str, reason: str, quote: str = "", by: str = "nia") -> tuple[str, bool]:
+    """Create the conversation's alert, or raise its route on the existing one. Returns (alert_id, created)."""
+    aid = (store.get(f"sessions/{sid}") or {}).get("alertId") or alert_id_for(sid)  # a resumed call keeps its alert
+    a = store.get(f"alerts/{aid}")
+    if a:
+        if RANK.get(route, 0) > RANK.get(a.get("route", "support"), 0):
+            store.set(f"alerts/{aid}", {"route": route, "reason": reason, **({"quote": quote} if quote else {})})
+        return aid, False
+    prof = store.get(f"users/{uid}") or {}
+    store.set(f"alerts/{aid}", {"uid": uid, "name": prof.get("name", "Employee"), "sessionId": sid, "route": route,
+                                 "reason": reason, "quote": quote, "status": "waiting", "by": by, "createdAt": store.now(),
+                                 "language": "Hindi + English", "crisisTeam": "none", "sessions": [sid]}, merge=False)
+    store.set(f"sessions/{sid}", {"alertId": aid})
+    threading.Thread(target=_context_card, args=(aid, sid, uid), daemon=True).start()
+    return aid, True
+
+
 def start_handoff(route: str, reason: str, tool_context: ToolContext) -> dict:
     """Bring a human counsellor into this call (KB M00). Call it for crisis routes, when the
     person asks for a person, or when you suggest a counsellor and they agree to talk now.
@@ -61,19 +86,12 @@ def start_handoff(route: str, reason: str, tool_context: ToolContext) -> dict:
       route: crisis | counsellor | medical
       reason: plain words, e.g. "asked to talk to a person" or "thoughts of not wanting to live"
     """
-    uid = tool_context.user_id
-    sid = tool_context.session.id
-    existing = tool_context.state.get("alert_id")
-    if existing:
-        store.set(f"alerts/{existing}", {"route": route, "reason": reason})
-        return {"status": "already_requested", "instruction": "Stay with the person. Do not say anyone has joined until a SYSTEM message confirms it."}
-    prof = store.get(f"users/{uid}") or {}
-    alert_id = store.add("alerts", {"uid": uid, "name": prof.get("name", "Employee"), "sessionId": sid, "route": route,
-                                     "reason": reason, "status": "waiting", "createdAt": store.now(),
-                                     "language": "Hindi + English", "telemanas": "not_on_call"})
-    tool_context.state["alert_id"] = alert_id
-    threading.Thread(target=_context_card, args=(alert_id, sid, uid), daemon=True).start()
-    return {"status": "requested", "alert_id": alert_id,
+    aid, created = ensure_alert(tool_context.user_id, tool_context.session.id, route, reason)
+    tool_context.state["alert_id"] = aid
+    if not created:
+        return {"status": "already_requested", "alert_id": aid,
+                "instruction": "Stay with the person. Do not say anyone has joined until a SYSTEM message confirms it."}
+    return {"status": "requested", "alert_id": aid,
             "instruction": "Tell the person you are asking a counsellor to join and that you will stay with them. "
                            "Never say anyone has joined until a SYSTEM message confirms it."}
 
@@ -84,7 +102,8 @@ def _context_card(alert_id: str, sid: str, uid: str) -> None:
     lines.sort(key=lambda d: d.get("at", 0))
     convo = "\n".join(f"{l.get('role')}: {l.get('text')}" for l in lines[-30:])
     prof = store.get(f"users/{uid}") or {}
-    card = "Asked to talk to a person."
+    a = store.get(f"alerts/{alert_id}") or {}
+    card = (f"Said: \u201c{a['quote']}\u201d. " if a.get("quote") else "") + (a.get("reason") or "Asked to talk to a person.")
     if not config.OFFLINE and convo:
         try:
             from google import genai
@@ -104,7 +123,8 @@ def _context_card(alert_id: str, sid: str, uid: str) -> None:
 def end_call(tool_context: ToolContext) -> dict:
     """End the call after a one-line goodbye when the person wants to stop (KB M05 VC-18..20).
     Not allowed while a crisis handoff is active and no human has joined."""
-    aid = tool_context.state.get("alert_id")
+    sid = tool_context.session.id
+    aid = tool_context.state.get("alert_id") or (store.get(f"sessions/{sid}") or {}).get("alertId")
     if aid:
         a = store.get(f"alerts/{aid}") or {}
         if a.get("route") == "crisis" and a.get("status") != "joined":

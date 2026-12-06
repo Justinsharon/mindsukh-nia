@@ -3,13 +3,13 @@ import { token } from "./api";
 
 export type Line = { role: "user" | "nia"; text: string; final: boolean };
 export type Route = "support" | "counsellor" | "crisis" | "medical";
-export type Handoff = { status: "none" | "requested" | "joined" | "timeout"; alertId?: string; counsellor?: string; telemanas?: boolean };
+export type Handoff = { status: "none" | "requested" | "joined" | "timeout" | "closed"; alertId?: string; counsellor?: string; crisisTeam?: "none" | "requested" | "joined" };
 
 const b64 = (buf: ArrayBuffer) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); };
 const unb64 = (s: string) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Int16Array(u.buffer); };
 
 /** Live voice session with Nia over /ws/nia (16 kHz mic up, 24 kHz audio down). */
-export function useNia(mode: "onboarding" | "call" | "checkin") {
+export function useNia(mode: "onboarding" | "call" | "checkin", resume = "") {
   const [status, setStatus] = useState<"idle" | "connecting" | "listening" | "speaking" | "ended" | "error" | "mic_blocked">("idle");
   const [lines, setLines] = useState<Line[]>([]);
   const [route, setRoute] = useState<Route>("support");
@@ -60,7 +60,7 @@ export function useNia(mode: "onboarding" | "call" | "checkin") {
     await out.current.resume();
     const t = await token();
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const sock = new WebSocket(`${proto}//${location.host}/ws/nia?mode=${mode}&token=${encodeURIComponent(t || "")}`);
+    const sock = new WebSocket(`${proto}//${location.host}/ws/nia?mode=${mode}${resume ? `&resume=${encodeURIComponent(resume)}` : ""}&token=${encodeURIComponent(t || "")}`);
     ws.current = sock;
     sock.onmessage = (e) => {
       const m = JSON.parse(e.data);
@@ -68,8 +68,8 @@ export function useNia(mode: "onboarding" | "call" | "checkin") {
       else if (m.type === "transcript") upsert({ role: m.role, text: m.text, final: m.final });
       else if (m.type === "interrupted") { flush(); setStatus("listening"); }
       else if (m.type === "route") setRoute(m.route);
-      else if (m.type === "handoff") setHandoff((h) => ({ ...h, status: m.status, alertId: m.alertId || h.alertId, counsellor: m.counsellor || h.counsellor }));
-      else if (m.type === "telemanas") setHandoff((h) => ({ ...h, telemanas: true }));
+      else if (m.type === "handoff") setHandoff((h) => (h.status === "joined" && m.status !== "closed" && m.status !== "joined" ? h : { ...h, status: m.status, alertId: m.alertId || h.alertId, counsellor: m.counsellor || h.counsellor }));
+      else if (m.type === "crisis_team") setHandoff((h) => ({ ...h, alertId: m.alertId || h.alertId, crisisTeam: h.crisisTeam === "joined" ? "joined" : m.status }));
       else if (m.type === "tool") setTools((x) => [...x, { name: m.name, args: m.args }]);
       else if (m.type === "tool_result") setTools((x) => [...x, { name: m.name, result: m.result }]);
       else if (m.type === "end_call") stop();
@@ -93,7 +93,7 @@ export function useNia(mode: "onboarding" | "call" | "checkin") {
         };
       } catch { setStatus("mic_blocked"); }
     };
-  }, [mode, stop]);
+  }, [mode, stop, resume]);
 
   const say = useCallback((text: string) => { ws.current?.send(JSON.stringify({ type: "text", text })); setLines((p) => [...p, { role: "user", text, final: true }]); }, []);
 
