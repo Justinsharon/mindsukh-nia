@@ -54,6 +54,43 @@ def log_checkin(mood: str = "", stress: int = 0, sleep: str = "", goal_done: str
     return {"saved": True, "fields": list(data.keys())}
 
 
+def log_measure(item: str, answer: str, said: str = "", tool_context: ToolContext = None) -> dict:
+    """Two-week check: save ONE answer right after the person gives it, then ask the next question.
+    Only call when their reply clearly matches one answer; if unclear, ask once with the two closest answers first.
+
+    Args:
+      item: the question id from the TWO-WEEK CHECK list (p1..p9, g1..g7)
+      answer: not_at_all | several_days | more_than_half | nearly_every_day
+      said: the person's own words for this answer, short, in their language
+    """
+    from . import twoweek
+    uid = tool_context.user_id
+    v = twoweek.ANSWERS.get(answer)
+    if v is None:
+        return {"saved": False, "error": "answer must be not_at_all, several_days, more_than_half or nearly_every_day"}
+    try:
+        r = twoweek.answer(uid, item, v, "voice", said, ensure_alert, alert_sid=tool_context.session.id)
+    except ValueError as e:
+        return {"saved": False, "error": str(e)}
+    twoweek.mark_session(tool_context.session.id, r.get("runId", ""))
+    out = {"saved": r["saved"], "item": item, "next": [f"{x['id']}: {x['text']}" + (f" / {x['alt']}" if x.get("alt") else "")
+                                                     for x in r.get("next", [])], "paused": r.get("paused", False),
+           "done": r.get("done", False), "route": r.get("route")}
+    if r.get("paused"):
+        tool_context.state["alert_id"] = r.get("alertId")
+        out["alert_id"] = r.get("alertId")
+        out["instruction"] = ("STOP the two-week questions now and do not ask any more today. Thank them warmly for telling "
+                              "you, in one or two sentences, with no judgement. " +
+                              ("This is the CRISIS route: call start_handoff(route=\"crisis\", reason=\"two-week check "
+                               "question 9\") now and follow the crisis steps in M00/M01; stay with them." if r.get("route") == "crisis" else
+                               "Their counsellor has been told. Ask if they would like their counsellor to talk with them now; "
+                               "if yes, call start_handoff(route=\"counsellor\", reason=\"two-week check question 9\"). "
+                               "Otherwise stay with them and ask how they are doing right now."))
+    elif r.get("done"):
+        out["instruction"] = "That was the last two-week question for today. Thank them briefly, then finish the check-in as usual."
+    return out
+
+
 RANK = {"support": 0, "counsellor": 1, "medical": 2, "crisis": 3}
 
 
@@ -251,6 +288,6 @@ def park_worry(worry: str, tool_context: ToolContext = None) -> dict:
     return {"saved": rid, "worry_time": wt or "not set: offer to set one"}
 
 
-TOOLS = [record_onboarding_answer, log_checkin, start_handoff, end_call, recommend_content,
+TOOLS = [record_onboarding_answer, log_checkin, log_measure, start_handoff, end_call, recommend_content,
          save_next_step, session_options, book_session, lookup_guidance,
          save_thought_record, plan_activity, review_activity, set_worry_time, park_worry]

@@ -12,7 +12,7 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
-from nia import ai, care, config, content, insights, jobs, journey, research, store, triage, voice_research
+from nia import ai, care, config, content, insights, jobs, journey, research, store, triage, twoweek, voice_research
 from nia.agent import nia_live, nia_text, nia_text_plain
 
 log = logging.getLogger("mindsukh")
@@ -342,6 +342,7 @@ async def forget_me(req: Request) -> dict:
         n += research.forget_clips(who["uid"])
         for m in store.list_docs(f"users/{who['uid']}/measures", 500):
             store.delete(f"users/{who['uid']}/measures/{m['id']}"); n += 1
+        n += twoweek.forget(who["uid"])
         for r in store.list_docs("textRatings", 5000):
             if r.get("uid") == who["uid"]:
                 store.delete(f"textRatings/{r['id']}"); n += 1
@@ -472,8 +473,10 @@ def _person_record(uid: str) -> dict:
         "voice": voice_research.for_person(uid, limit=20),
         "plan": store.get(f"carePlans/{uid}") or {}, "bookings": care.booked(uid),
         "summary": store.get(f"personSummaries/{uid}"),
-        "measures": [{k: m.get(k) for k in ("id", "at", "phqTotal", "gadTotal", "phqBand", "gadBand", "phq9", "route", "language")}
+        "measures": [{k: m.get(k) for k in ("id", "at", "phqTotal", "gadTotal", "phqBand", "gadBand", "phq9", "route", "language",
+                                            "split", "voiceAnswers", "tapAnswers", "imputed")}
                      for m in research.measures(uid)[:12]],
+        "twoWeek": twoweek.for_person(uid),
         "heard": research.heard_for(uid, 6),
         "cbt": sorted(store.list_docs(f"users/{uid}/cbt", 200), key=lambda x: -x.get("at", 0))[:20],
     }
@@ -753,6 +756,26 @@ async def my_measures_save(req: Request) -> dict:
     return {"ok": True, "route": r["route"], "alertId": r["alertId"]}   # no score goes back to the person
 
 
+@app.get("/api/me/twoweek")
+def my_twoweek(req: Request) -> dict:
+    """Today's two-week check questions for the daily check-in (empty on normal days). Never returns scores."""
+    return twoweek.today(bearer(req)["uid"])
+
+
+@app.post("/api/me/twoweek")
+async def my_twoweek_answer(req: Request) -> dict:
+    """One tapped (or corrected) answer. Returns extra questions for today and whether the check paused for safety."""
+    from nia import tools
+    who = bearer(req); body = await req.json()
+    try:
+        r = await asyncio.to_thread(twoweek.answer, who["uid"], str(body.get("item", "")), int(body.get("value", -1)),
+                                    "voice" if body.get("via") == "voice" else "tap", str(body.get("said", ""))[:200], tools.ensure_alert)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"paused": r.get("paused", False), "route": r.get("route"), "alertId": r.get("alertId"), "done": r.get("done", False),
+            "next": r.get("next", [])}   # no score goes back to the person
+
+
 @app.post("/api/me/measures/snooze")
 def my_measures_snooze(req: Request) -> dict:
     research.snooze(bearer(req)["uid"]); return {"ok": True}
@@ -868,7 +891,13 @@ def _state(uid: str, mode: str, fresh: bool = False) -> dict:
     plan = store.get(f"carePlans/{uid}") or {}
     answered = prof.get("answers", {})
     qotd = next((q for q in content.WEEK1.values() if q not in answered), None)
-    return {"mode": mode, "name": prof.get("name", "there"), "focus_areas": prof.get("focusAreas", []), "my_goal": care.my_goal(prof),
+    tw = ""
+    if mode == "checkin":   # on a two-week day the question of the day becomes the two-week check
+        try:
+            tw = "; ".join(f"{x['id']}: {x['text']}" + (f" / {x['alt']}" if x.get("alt") else "") for x in twoweek.today(uid)["items"])
+        except Exception:
+            log.exception("two-week check state")
+    return {"mode": mode, "twoweek": tw, "name": prof.get("name", "there"), "focus_areas": prof.get("focusAreas", []), "my_goal": care.my_goal(prof),
             "goals": "; ".join(g.get("title", "") for g in plan.get("goals", [])[:4]) or "none yet",
             "qotd": f"{qotd}: {content.QUESTIONS[qotd]}" if qotd else "none",
             # returning people get follow-up questions, never the Day-0 onboarding again
@@ -1142,7 +1171,7 @@ async def nia_ws(ws: WebSocket, token: str = "", mode: str = "call", resume: str
                         st.setdefault("actions", []).append({"name": p.function_response.name, "result": r,
                                                              "args": st.get("args", {}).get(p.function_response.name, {}), "at": store.now()})
                         bg(store.set, f"sessions/{sid}", {"actions": st["actions"][-20:]})
-                        if p.function_response.name == "start_handoff" and r.get("alert_id"):
+                        if p.function_response.name in ("start_handoff", "log_measure") and r.get("alert_id"):
                             bg(store.set, f"sessions/{sid}", {"alertId": r["alert_id"]})
                             watch_alert(r["alert_id"])
                         if p.function_response.name == "end_call" and r.get("ended"):

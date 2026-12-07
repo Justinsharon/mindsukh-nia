@@ -354,11 +354,12 @@ export function Person() {
             {!d.safety.length && <tr><td>No safety flags.</td></tr>}</tbody></table></div>
         {d.voice && <VoiceResearch v={d.voice} />}
         <Heard d={d} />
+        <TwoWeek runs={d.twoWeek} />
       </section>
       <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {d.measures?.length > 0 && <div className="panel"><div className="k">Questionnaires · PHQ-9 and GAD-7 every two weeks</div><table className="t"><tbody>
           <tr><td><b>Date</b></td><td><b>PHQ-9</b></td><td><b>GAD-7</b></td><td><b>Question 9</b></td></tr>
-          {d.measures.map((m: any) => <tr key={m.id}><td>{when(m.at).split(",")[0]}</td><td><b>{m.phqTotal}</b> · {m.phqBand}</td><td><b>{m.gadTotal}</b> · {m.gadBand}</td><td style={{ color: m.phq9?.[8] ? "#F6B3A6" : undefined }}>{["Not at all", "Several days", "Half the days +", "Nearly every day"][m.phq9?.[8] ?? 0]}{m.route ? ` · ${m.route} alert` : ""}</td></tr>)}</tbody></table>
+          {d.measures.map((m: any) => <tr key={m.id}><td>{when(m.at).split(",")[0]}{m.split ? <div className="small muted">split · voice {m.voiceAnswers || 0} · tap {m.tapAnswers || 0}{m.imputed?.length ? ` · ${m.imputed.length} estimated` : ""}</div> : null}</td><td><b>{m.phqTotal}</b> · {m.phqBand}</td><td><b>{m.gadTotal}</b> · {m.gadBand}</td><td style={{ color: m.phq9?.[8] ? "#F6B3A6" : undefined }}>{["Not at all", "Several days", "Half the days +", "Nearly every day"][m.phq9?.[8] ?? 0]}{m.route ? ` · ${m.route} alert` : ""}</td></tr>)}</tbody></table>
           <div className="small muted" style={{ marginTop: 6 }}>Self-report. Not shown to the person as a score. Hindi wording is a draft pending clinical sign-off.</div></div>}
         {d.cbt?.length > 0 && <div className="panel"><div className="k">Exercises with Nia</div>{d.cbt.slice(0, 8).map((x: any) => <div key={x.id} className="line" style={{ borderTop: "1px solid var(--line)" }}>
           {x.kind === "thought" ? <>Thought record · “{x.thought}” → {x.balanced || "…"} <span className="muted">· {x.feeling} {x.before}{x.after != null ? ` → ${x.after}` : ""}</span></>
@@ -470,6 +471,26 @@ function Heard({ d }: { d: any }) {
       {m && <tr><td>Questionnaire · {when(m.at).split(",")[0]}</td><td>PHQ-9 {m.phqTotal} · {m.phqBand}</td><td>GAD-7 {m.gadTotal} · {m.gadBand}</td></tr>}</tbody></table>
     {h && <details style={{ marginTop: 10 }}><summary style={{ cursor: "pointer" }} className="small">Symptoms Nia heard, with their words</summary><table className="t"><tbody>{items(h.phq9, PHQ_ITEMS)}{items(h.gad7, GAD_ITEMS)}</tbody></table></details>}
     <div className="small muted" style={{ marginTop: 8 }}>Words and voice are research signals for your judgement, never a diagnosis, and never shown to the person.</div></div>;
+}
+
+const RUN_STATUS: Record<string, string> = { screen: "short screen in progress", full: "in progress", done: "short screen only", scored: "scored", incomplete: "not finished in 4 days" };
+/** The two-week check inside the daily check-in: every answer, how it was given, the person's words, Gemini's "why"
+ *  and the DAM voice reading from the same days. The score is only what the person chose or confirmed. */
+function TwoWeek({ runs }: { runs?: any[] }) {
+  const r = runs?.[0]; if (!r) return null;
+  const s = r.screen; const m = r.measure; const voice = r.answers.filter((a: any) => a.via === "voice").length;
+  const how = (a: any) => <span className="pill" style={a.via === "voice" ? { background: "rgba(143,179,154,.22)", color: "#CFE6D4" } : { background: "rgba(255,255,255,.1)" }}>{a.via === "voice" ? "Voice ✓" : "Tap"}</span>;
+  return <div className="panel"><div className="k">Two-week check · {when(r.startedAt).split(",")[0]} · {RUN_STATUS[r.status] || r.status}{r.days > 1 ? ` · split over ${r.days} check-ins` : ""}</div>
+    <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
+      {s && <span className="pill" style={{ background: s.positive ? "rgba(244,196,161,.18)" : "rgba(143,179,154,.22)" }}>PHQ-2 {s.phq2} · GAD-2 {s.gad2} · {s.positive ? "positive" : "negative"}</span>}
+      {m && <span className="pill">PHQ-9 {m.phqTotal} · {m.phqBand}</span>}{m && <span className="pill">GAD-7 {m.gadTotal} · {m.gadBand}</span>}
+      <span className="pill">voice {voice} · tap {r.answers.length - voice}</span>
+      {r.paused && <span className="pill" style={{ background: "rgba(224,122,104,.22)", color: "#F6B3A6" }}>Paused · question 9 · {r.route} alert</span>}
+      {m?.imputed?.length > 0 && <span className="pill">{m.imputed.length} answer estimated from the rest</span>}</div>
+    <table className="t" style={{ marginTop: 10 }}><tbody><tr><td><b>Question · last 2 weeks</b></td><td><b>Answer</b></td><td><b>How</b></td><td><b>What they said · why</b></td></tr>
+      {r.answers.map((a: any) => <tr key={a.id}><td>{a.q}</td><td><b>{a.answer}</b></td><td>{how(a)}</td><td className="small">{a.said ? <span className="muted">“{a.said}”</span> : null}{a.why ? <div>{a.why}</div> : null}{a.disagree ? <div style={{ color: "#F4C4A1", fontWeight: 600 }}>⚑ Answer and words disagree</div> : null}</td></tr>)}</tbody></table>
+    {r.dam && <div className="small" style={{ marginTop: 10 }}>Voice while answering · Kintsugi DAM: depression {band(r.dam.depression)}, anxiety {band(r.dam.anxiety)} · {r.dam.clips} clip{r.dam.clips > 1 ? "s" : ""}</div>}
+    <div className="small muted" style={{ marginTop: 8 }}>The score uses only what the person chose or confirmed. Gemini's notes and the voice reading are context for you, never a diagnosis, and never change the score.</div></div>;
 }
 
 /** Research tab: how many paired samples MindSukh has for its own model, and how voice and words agree with the questionnaires. */

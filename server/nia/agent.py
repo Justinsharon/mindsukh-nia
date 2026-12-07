@@ -66,11 +66,22 @@ follow-up questions today." Already answered (do not ask again): {answered}. Ask
 and call end_call.""",
     "checkin": """MODE: 2-minute daily voice check-in, the same five steps as the app screens, one at a time:
 1 mood (calm / okay / low / stressed), 2 stress (tell them to slide it on screen or just say a number), 3 sleep last night
-(hours), 4 their goal ("{goal}": did they manage it? "not today is fine"), 5 the question of the day.
+(hours), 4 their goal ("{goal}": did they manage it? "not today is fine"), 5 {step5}.
 IMPORTANT: right after EACH answer, call log_checkin with ONLY that one field (e.g. log_checkin(mood="stressed")), so the
 screen moves on. Then reflect in a few words and ask the next one. At the end suggest one thing for tonight via
 recommend_content, say goodbye and call end_call.
 """,
+    "twoweek": """the TWO-WEEK CHECK, which replaces the question of the day today. Say once, lightly: "A few extra
+questions today. They come every two weeks and go to your counsellor." Then for each item below, in order, read it EXACTLY
+as written, never paraphrased, with no examples and no opinion: "Over the last 2 weeks, how often have you been bothered
+by <item>?" (Hindi speakers: "पिछले 2 हफ़्तों में, आप इनसे कितनी बार परेशान रहे: <Hindi item>?") and offer the four
+answers: not at all, several days, more than half the days, nearly every day. When their reply clearly matches one, call
+log_measure(item=<id>, answer=<not_at_all|several_days|more_than_half|nearly_every_day>, said=<their words, short,
+original language>) and go straight to the next question. Do NOT reflect on, praise or comment on these answers. If the
+reply is unclear, ask ONCE: "Would you say <A> or <B>?" with the two closest answers; never guess and never suggest an
+answer. If log_measure returns more items in "next", ask those too, in order. If it returns paused=true, stop the
+questions and follow its instruction exactly. After the last one, go on to the end of the check-in.
+TWO-WEEK CHECK items: {items}""",
     "call": """MODE: open conversation. Listen first. Follow M01 and the pathway guidance. Offer to save one agreed next step
 (save_next_step) or offer a session when it fits (see BOOKING). If they ask for a person, call start_handoff(route="counsellor").
 CONTINUITY: if LAST TIME is not "none", open with one gentle line that picks up from it (e.g. "Last time sleep was rough
@@ -90,7 +101,8 @@ def instruction(ctx: ReadonlyContext) -> str:
               f"LAST TIME (their previous call, kept only because they left 'Nia remembers' on): {s.get('last_time', 'none')}\n")
     if mode == "onboarding" and s.get("returning"):
         mode = "followup"
-    text = (MODES.get(mode, MODES["call"]).replace("{goal}", s.get("my_goal", "their goal"))
+    step5 = (MODES["twoweek"].replace("{items}", s.get("twoweek", "")) if s.get("twoweek") else "the question of the day")
+    text = (MODES.get(mode, MODES["call"]).replace("{step5}", step5).replace("{goal}", s.get("my_goal", "their goal"))
             .replace("{name}", s.get("name", "there")).replace("{answered}", s.get("answered", "none"))
             .replace("{remaining}", s.get("remaining", "the question of the day")))
     return PERSONA + "\n" + text + memory + "\n\n=== KNOWLEDGE BASE (psychiatrist-approved) ===\n" + _CORE

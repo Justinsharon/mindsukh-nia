@@ -19,8 +19,9 @@ export function ComeBack() {
 }
 
 export function Home() {
-  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null); const [fu, setFu] = useState<any>(null); const [qd, setQd] = useState(false);
-  useEffect(() => { api("/api/me/followup").then((r) => setFu(r.followup)).catch(() => {}); api("/api/me/measures").then((r) => setQd(!!r.due)).catch(() => {}); }, []);
+  const nav = useNavigate(); const [u, setU] = useState<Me | null>(null); const [rec, setRec] = useState<any>(null); const [nudge, setNudge] = useState<any>(null); const [fu, setFu] = useState<any>(null); const [tw, setTw] = useState<any>(null);
+  useEffect(() => { api("/api/me/followup").then((r) => setFu(r.followup)).catch(() => {}); api("/api/me/twoweek").then(setTw).catch(() => {}); }, []);
+  const twN = tw?.items?.length || 0;
   useEffect(() => { api("/api/me/open-crisis").then((r: any) => { if (r.alertId && sessionStorage.getItem("ms_comeback_skip") !== r.alertId) nav(`/comeback?id=${encodeURIComponent(r.alertId)}&c=${encodeURIComponent(r.counsellor || "")}`); }).catch(() => {}); }, []); // eslint-disable-line
   useEffect(() => { me().then(setU); api("/api/recommend").then(setRec).catch(() => {}); api("/api/nudges").then((r) => setNudge(r.nudge)).catch(() => {}); }, []);
   const hour = new Date().getHours(); const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -38,8 +39,7 @@ export function Home() {
       : <div className="glass row span"><Link to="/call" aria-label="Talk to Nia"><Orb size={70} state="speaking" /></Link>
         <div className="grow"><div className="serif" style={{ fontSize: 20 }}>Talk it through with <em>Nia</em></div><div className="small muted">Hindi &amp; English · private</div>
           <div className="row" style={{ marginTop: 8 }}><Link className="btn p grow" style={{ minHeight: 48 }} to="/call"><Ic.mic />Talk</Link><Link className="btn s grow" style={{ minHeight: 48 }} to="/chat"><Ic.chat />Chat</Link></div></div></div>}
-      {qd && <Link className="glass row" to="/measures" style={{ textDecoration: "none" }}><img src={A("pb_calm.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>How have the last two weeks been?</b><div className="small muted">16 quick taps, about 2 minutes · shared with your counsellor</div></div></Link>}
-      <Link className="glass row" to="/checkin" style={{ textDecoration: "none" }}><img src={A("pb_okay.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>Today's 2-minute check-in</b><div className="small muted">Mood, stress, sleep, your goal and one question</div></div></Link>
+      <Link className="glass row" to="/checkin" style={{ textDecoration: "none" }}><img src={A("pb_okay.webp")} alt="" style={{ width: 56 }} /><div className="grow"><b>{twN ? "Today's check-in" : "Today's 2-minute check-in"}</b><div className="small muted">{twN ? `Plus ${twN} two-week question${twN > 1 ? "s" : ""} · about ${Math.max(10, twN * 6)} seconds more` : "Mood, stress, sleep, your goal and one question"}</div></div>{twN > 0 && <span className="pill">+{twN}</span>}</Link>
       {top && <Link className="glass row" to={`/play/${top.id}`} style={{ textDecoration: "none" }}><img src={A(COVERS[top.cover])} alt="" style={{ width: 52, height: 52, borderRadius: 14 }} /><div className="grow"><div className="eyebrow">One thing for tonight</div><b>{top.title}</b> <span className="muted">· {top.mins} min</span><div className="small muted">{top.why}</div></div></Link>}
       <Link className="glass row" to="/week" style={{ textDecoration: "none" }}><div className="grow"><b>Your week</b><div className="small muted">See how this week has felt</div></div><Ic.send /></Link>
       <Link className="glass row" to="/progress" style={{ textDecoration: "none" }}><div className="grow"><b>Your progress</b><div className="small muted">30 days, in your own check-ins</div></div><Ic.send /></Link>
@@ -75,32 +75,63 @@ export function Checkin() {
   const n = useNia("checkin");
   const set = (k: string, v: any, next = true) => { setD((x: any) => ({ ...x, [k]: v })); if (next) setStep((s) => Math.min(6, s + 1)); };
   const [name, setName] = useState("");
-  useEffect(() => { api("/api/checkins").then((r) => setGoal(r.myGoal)).catch(() => {}); me().then((u) => setName(u?.name || "")).catch(() => {}); }, []);
+  // Two-week check: on its days the question-of-the-day step becomes these questions, one at a time, by tap or voice
+  const [tw, setTw] = useState<any>(null); const [ti, setTi] = useState(0); const [twAns, setTwAns] = useState<Record<string, number>>({});
+  const [paused, setPaused] = useState<any>(null); const [more, setMore] = useState(false); const [twBusy, setTwBusy] = useState(false);
+  const twItems: any[] = tw?.items || []; const has2w = twItems.length > 0;
+  useEffect(() => { api("/api/checkins").then((r) => setGoal(r.myGoal)).catch(() => {}); me().then((u) => setName(u?.name || "")).catch(() => {}); api("/api/me/twoweek").then(setTw).catch(() => {}); }, []);
+  const twNext = (items: any[], ans: Record<string, number>) => { const k = items.findIndex((x) => ans[x.id] === undefined); if (k < 0) setStep(6); else setTi(k); };
+  const addNext = (next: any[]) => { if (!next?.length) return twItems; const items = [...twItems, ...next.filter((x) => !twItems.some((y) => y.id === x.id))]; setTw((t: any) => ({ ...t, items })); return items; };
+  const twTap = async (id: string, v: number) => {
+    setTwBusy(true);
+    try { const r = await api("/api/me/twoweek", { item: id, value: v, via: "tap" }); const ans = { ...twAns, [id]: v }; setTwAns(ans); setMore(!r.done);
+      if (r.paused) { setPaused(r); if (r.route === "crisis" && r.alertId) nav(`/call?resume=${encodeURIComponent(r.alertId)}`); return; }
+      twNext(addNext(r.next), ans);
+    } catch { twNext(twItems, { ...twAns, [id]: v }); } finally { setTwBusy(false); } };
+  const twSkip = () => { const k = ti + 1; if (k < twItems.length) setTi(k); else setStep(6); };
+  // voice: Nia saves each answer with log_measure; the screen follows, and every heard answer can be changed by tap
+  useEffect(() => {
+    const last = [...n.tools].reverse().find((t) => t.name === "log_measure" && t.result);
+    if (!last || !last.result.saved) return;
+    const vmap: Record<string, number> = { not_at_all: 0, several_days: 1, more_than_half: 2, nearly_every_day: 3 };
+    const id = last.args?.item; const v = vmap[last.args?.answer]; if (id === undefined || v === undefined) return;
+    const ans = { ...twAns, [id]: v }; setTwAns(ans); setMore(!last.result.done);
+    const next = (last.result.next || []).map((s: string) => { const [i, ...rest] = s.split(": "); const [text, alt] = rest.join(": ").split(" / "); return { id: i, text, alt: alt || "" }; });
+    const items = addNext(next);
+    if (last.result.paused) { setPaused({ route: last.result.route, alertId: last.result.alert_id }); return; }
+    setStep(5); twNext(items, ans);
+  }, [n.tools.length]); // eslint-disable-line
   useEffect(() => { if (step === 6) { if (voice) n.stop(); api("/api/checkin", d).then(() => api("/api/checkins")).then(setWk).catch(() => {}); } }, [step]); // eslint-disable-line
   // voice mode: Nia logs each answer as she hears it; the screen follows
   useEffect(() => {
+    if (n.tools[n.tools.length - 1]?.name !== "log_checkin") return;   // two-week answers are handled above
     const last = [...n.tools].reverse().find((t) => t.name === "log_checkin" && t.args);
     if (!last) return; const a = last.args;
     setD((x: any) => ({ ...x, ...(a.mood ? { mood: a.mood } : {}), ...(a.stress ? { stress: Number(a.stress) } : {}), ...(a.sleep ? { sleep: a.sleep } : {}), ...(a.goal_done ? { goalDone: a.goal_done } : {}), ...(a.answer ? { questionId: a.question_id || "OB-10", answer: a.answer } : {}) }));
     setStep(a.answer ? 6 : a.goal_done ? 5 : a.sleep ? 4 : a.stress ? 3 : a.mood ? 2 : 1);
   }, [n.tools.length]); // eslint-disable-line
-  useEffect(() => { if (voice && n.status === "ended" && step < 6) setStep(6); }, [n.status]); // eslint-disable-line
+  useEffect(() => { if (voice && n.status === "ended" && step < 6 && !paused) setStep(6); }, [n.status]); // eslint-disable-line
   const startVoice = () => { setVoice(true); setStep(1); n.start(); };
   const toTap = () => { setVoice(false); n.stop(); };
-  const dots = <div className="dots" role="img" aria-label={`Step ${Math.min(step, 5)} of 5`}>{[1, 2, 3, 4, 5].map((i) => <i key={i} className={i < step ? "on" : i === step ? "cur" : ""} />)}</div>;
-  const top = <div className="top"><button className="icb" aria-label="Back" onClick={() => (step && step < 6 ? setStep(step - 1) : nav("/home"))}><Ic.back /></button>{dots}{step > 0 && step < 6 ? <button className="icb" aria-label={voice ? "Tap instead" : "Talk instead"} onClick={voice ? toTap : startVoice} style={voice ? { background: "var(--btn)", color: "var(--forest)" } : undefined}><Ic.mic /></button> : <span style={{ width: 48 }} />}</div>;
+  const nDots = has2w ? 4 + twItems.length : 5; const curDot = step === 5 && has2w ? 5 + ti : step;
+  const dots = <div className={"dots" + (nDots > 6 ? " many" : "")} role="img" aria-label={`Step ${Math.min(curDot, nDots)} of ${nDots}`}>{Array.from({ length: nDots }, (_, k) => k + 1).map((i) => <i key={i} className={i < curDot ? "on" : i === curDot ? "cur" : ""} />)}</div>;
+  const back = () => { if (step === 5 && has2w && ti > 0) setTi(ti - 1); else if (step && step < 6) setStep(step - 1); else nav("/home"); };
+  const top = <div className="top"><button className="icb" aria-label="Back" onClick={back}><Ic.back /></button>{dots}{step > 0 && step < 6 ? <button className="icb" aria-label={voice ? "Tap instead" : "Talk instead"} onClick={voice ? toTap : startVoice} style={voice ? { background: "var(--btn)", color: "var(--forest)" } : undefined}><Ic.mic /></button> : <span style={{ width: 48 }} />}</div>;
   const thumb = d.stress <= 3 ? "pb_calm.webp" : d.stress <= 6 ? "pb_mid.webp" : "pb_stress.webp";
   const niaLine = [...n.lines].reverse().find((l) => l.role === "nia")?.text;
   const youLine = n.lines[n.lines.length - 1]?.role === "user" ? n.lines[n.lines.length - 1].text : "";
   const heard = [d.mood && step > 1 && ["Mood", MOODS.find((m) => m.id === d.mood)?.label || d.mood, 1], step > 2 && ["Stress", d.stress, 2], d.sleep && step > 3 && ["Sleep", SLEEP_LABEL[d.sleep] || d.sleep, 3], d.goalDone && step > 4 && ["Goal", d.goalDone === "yes" ? "did it" : "not today", 4]].filter(Boolean) as [string, any, number][];
-  const voiceBar = voice && step > 0 && step < 6 && <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "0 14px" }}>
+  const lastHeardRaw = [...n.tools].reverse().find((t) => t.name === "log_measure" && t.result?.saved);
+  const lastHeard = lastHeardRaw && twAns[lastHeardRaw.args?.item] !== undefined ? { id: lastHeardRaw.args.item, label: (tw?.options || [])[twAns[lastHeardRaw.args.item]] || "" } : null;
+  const voiceBar = voice && step > 0 && step < 6 &&<div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "0 14px" }}>
     {niaLine && <div className="bub nia" style={{ maxWidth: "100%" }}><span className="w">NIA</span>{niaLine}</div>}
     <div className="bub user" style={{ maxWidth: "100%", alignSelf: "stretch" }}><span className="w">YOU · {n.status === "speaking" ? "NIA IS TALKING" : "LISTENING"}</span>{youLine ? `“${youLine}”` : "…"}</div>
-    {heard.length > 0 && <div className="row wrap" style={{ gap: 6 }}><span className="small muted">Heard</span>{heard.map(([k, v, s2]) => <button key={k} className="pill" onClick={() => { toTap(); setStep(s2); }}>{k}: {v} ✎</button>)}</div>}
+    {heard.length > 0 && step < 5 && <div className="row wrap" style={{ gap: 6 }}><span className="small muted">Heard</span>{heard.map(([k, v, s2]) => <button key={k} className="pill" onClick={() => { toTap(); setStep(s2); }}>{k}: {v} ✎</button>)}</div>}
+    {step === 5 && has2w && lastHeard && <div className="row wrap" style={{ gap: 6 }}><span className="small muted">Heard</span><button className="pill" onClick={() => { toTap(); setTi(twItems.findIndex((x) => x.id === lastHeard.id)); }}>{lastHeard.label} ✎ change</button></div>}
     {n.status === "mic_blocked" && <div className="err">Microphone blocked. Tap your answers instead.</div>}
   </div>;
   const body = [
-    <div key={0} className="mid center"><Orb size={170} state="speaking" /><div className="glass"><h1 className="q">Hi{name ? ` ${name}` : ""}, <em>30 seconds</em> for today?</h1><p className="muted">Mood, stress, sleep, your goal and one question. Skip anything.</p>
+    <div key={0} className="mid center"><Orb size={170} state="speaking" /><div className="glass"><h1 className="q">Hi{name ? ` ${name}` : ""}, <em>30 seconds</em> for today?</h1><p className="muted">{has2w ? `Mood, stress, sleep, your goal and ${twItems.length} two-week question${twItems.length > 1 ? "s" : ""}. Skip anything.` : "Mood, stress, sleep, your goal and one question. Skip anything."}</p>
       <div className="row" role="group" aria-label="How to check in" style={{ justifyContent: "center", marginTop: 12, gap: 0, background: "rgba(30,42,36,.5)", borderRadius: 99, padding: 4, border: "1px solid var(--line)", width: "fit-content", marginLeft: "auto", marginRight: "auto" }}>
         <button className={"chip" + (!voice ? " on" : "")} style={{ minHeight: 44, border: "none", padding: "0 18px" }} aria-pressed={!voice} onClick={() => setVoice(false)}><Ic.chat />&nbsp;Tap</button>
         <button className={"chip" + (voice ? " on" : "")} style={{ minHeight: 44, border: "none", padding: "0 18px", background: voice ? undefined : "transparent" }} aria-pressed={voice} onClick={() => setVoice(true)}><Ic.mic />&nbsp;Talk instead</button></div></div></div>,
@@ -110,8 +141,17 @@ export function Checkin() {
       <div className="row" style={{ justifyContent: "space-between", marginTop: 10, fontWeight: 600 }}><span>Calm</span><span>Very stressed</span></div></div></div>,
     <div key={3} className="mid"><div className="glass"><h1 className="q center">How did you <em>sleep?</em></h1><p className="muted center">Sleep last night · tap one</p><div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 6, marginTop: 18 }}>{SLEEP.map(([k, l]) => <button key={k} className={"chip" + (d.sleep === k ? " on" : "")} style={{ fontSize: 13, padding: 0 }} onClick={() => set("sleep", k)}>{l}</button>)}</div><p className="small muted center">Hours a night. Picking one moves you on.</p></div></div>,
     <div key={4} className="mid"><div className="glass center"><div className="eyebrow">Your goal</div><h1 className="q" style={{ marginTop: 8 }}><em>{goal}</em></h1><p className="muted">Did you manage it last night?</p><div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 14 }}><button className={"chip" + (d.goalDone === "yes" ? " on" : "")} onClick={() => set("goalDone", "yes")}>Did it ✓</button><button className={"chip" + (d.goalDone === "no" ? " on" : "")} onClick={() => set("goalDone", "no")}>Not today</button></div><p className="muted small">Not today is fine. No streaks to lose.</p></div></div>,
-    <div key={5} className="mid"><div className="glass"><div className="eyebrow center">Question of the day · 4 of 7</div><h1 className="q center" style={{ marginTop: 8 }}>Do you get to <em>step away</em> during the workday?</h1><div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 18 }}>{["Most days", "Sometimes", "Rarely"].map((a) => <button key={a} className="chip" onClick={() => setD((x: any) => { const y = { ...x, questionId: "OB-10", answer: a }; setStep(6); return y; })}>{a}</button>)}</div><div className="center"><button className="link" onClick={() => setStep(6)}>Skip</button></div></div></div>,
+    <div key={5} className="mid">{has2w ? (paused ? <div className="glass"><div className="center"><Orb size={96} state="speaking" /></div><h1 className="q center" style={{ marginTop: 8 }}>Thank you for <em>telling me.</em></h1>
+      <p className="muted center">I've stopped the questions for today. {paused.route === "crisis" ? "Someone from the care team is joining now." : "Your counsellor has been told and would like to talk with you."}</p>
+      <div className="small" style={{ marginTop: 12, padding: 12, borderRadius: 18, background: "rgba(251,246,240,.08)", border: "1px solid rgba(255,255,255,.22)" }}><b>Only your counsellor and the care team see this.</b> Nothing goes to your employer.</div></div>
+      : twItems[ti] && <div className="glass"><div className="eyebrow center">Two-week check · {tw?.part === "rest" ? `day ${tw.dayOf} of 3 · ` : ""}{ti + 1} of {twItems.length}</div>
+      <p className="small muted center" style={{ margin: "8px 0 0" }}>{tw.stem}{tw.stemAlt ? <><br />{tw.stemAlt}</> : null}</p>
+      <h1 className="q center" style={{ marginTop: 8, fontSize: 26 }}>{twItems[ti].text}?</h1>{twItems[ti].alt && <p className="center muted" style={{ margin: "4px 0 0" }}>{twItems[ti].alt}</p>}
+      <div role="radiogroup" aria-label="How often" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>{(tw.options || []).map((o: string, k: number) => <button key={o} role="radio" aria-checked={twAns[twItems[ti].id] === k} className={"chip" + (twAns[twItems[ti].id] === k ? " on" : "")} disabled={twBusy} onClick={() => twTap(twItems[ti].id, k)}>{o}{tw.optionsAlt?.[k] ? <span className="small" style={{ opacity: 0.75 }}>&nbsp;· {tw.optionsAlt[k]}</span> : null}</button>)}</div>
+      <div className="center"><button className="link" onClick={twSkip}>Skip</button></div></div>)
+      : <div className="glass"><div className="eyebrow center">Question of the day · 4 of 7</div><h1 className="q center" style={{ marginTop: 8 }}>Do you get to <em>step away</em> during the workday?</h1><div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 18 }}>{["Most days", "Sometimes", "Rarely"].map((a) => <button key={a} className="chip" onClick={() => setD((x: any) => { const y = { ...x, questionId: "OB-10", answer: a }; setStep(6); return y; })}>{a}</button>)}</div><div className="center"><button className="link" onClick={() => setStep(6)}>Skip</button></div></div>}</div>,
     <div key={6} className="mid"><div className="glass center"><Orb size={110} state="speaking" /><h1 className="q">Thank you. <em>That's today done.</em></h1><p className="small muted" style={{ margin: "6px 0 0" }}>Check-in saved{wk?.profilePct ? ` · Profile now ${wk.profilePct}% complete` : ""}</p>
+      {has2w && Object.keys(twAns).length > 0 && !paused && more && <div className="small" style={{ marginTop: 12, padding: 12, borderRadius: 18, background: "rgba(251,246,240,.08)", border: "1px solid rgba(255,255,255,.22)" }}>Nia will add a few more questions to your next check-ins, about 40 seconds each.</div>}
       <div className="eyebrow" style={{ marginTop: 16 }}>This week</div>
       <div className="wk7" style={{ marginTop: 8 }}>{(wk?.week || []).map((w: any) => { const m = MOODS.find((x) => x.id === w.mood); const isToday = w.day === new Date().toISOString().slice(0, 10);
         return <div key={w.day} className={isToday ? "today" : ""}><img src={A(m ? m.img : "pb_ghost.webp")} alt={`${new Date(w.day).toLocaleDateString("en-IN", { weekday: "long" })}: ${m ? m.label : "no check-in"}`} style={m ? undefined : { opacity: 0.6 }} />{new Date(w.day).toLocaleDateString("en-IN", { weekday: "narrow" })}</div>; })}</div>
@@ -120,7 +160,12 @@ export function Checkin() {
   return <Phone bg="sky">{top}{voiceBar}{body[step]}<div className="foot">
     {step === 0 && <button className="btn p" onClick={() => (voice ? startVoice() : setStep(1))}>{voice ? <><Ic.mic />Start talking</> : "Start"}</button>}
     {step === 2 && <button className="btn p" onClick={() => setStep(3)}>Next</button>}
-    {voice && step > 0 && step < 6 && <div className="center small muted">Numbers are always a tap. Tap an answer to change it.</div>}
+    {step === 5 && paused && (voice
+      ? <button className="btn p" onClick={() => n.say("Yes, I'd like to talk to my counsellor now, please.")}>Yes, talk to my counsellor now</button>
+      : <><button className="btn p" onClick={() => nav(paused.alertId ? `/call?resume=${encodeURIComponent(paused.alertId)}` : "/call?ask=person")}>Yes, talk to my counsellor now</button><Link className="btn s" to="/call">Talk with Nia instead</Link></>)}
+    {step === 5 && has2w && !paused && <div className="center small muted">Shared with your counsellor. Never with your employer.</div>}
+    {step === 5 && paused && <div className="center small muted">In crisis? Tele-MANAS 14416 · Emergency 112</div>}
+    {voice && step > 0 && step < 6 && !paused && <div className="center small muted">{step === 5 && has2w ? "Nia reads each question exactly as written. Tap an answer to change it." : "Numbers are always a tap. Tap an answer to change it."}</div>}
     {step === 6 && <><button className="btn p" onClick={() => nav("/tonight")}>One thing for tonight →</button><Link className="link center" to="/week">See your week</Link></>}
   </div></Phone>;
 }

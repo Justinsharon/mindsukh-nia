@@ -67,7 +67,9 @@ def due(uid: str) -> dict:
     prof = store.get(f"users/{uid}") or {}
     last = next(iter(measures(uid)), None)
     snooze = (prof.get("research") or {}).get("measureSnoozeUntil", 0)
-    is_due = bool(prof.get("onboardingDone")) and store.now() >= snooze and (not last or store.now() - last.get("at", 0) >= 14 * DAY)
+    # the two-week check inside the daily check-in starts a "run"; its start counts as the last questionnaire
+    started = max([r.get("startedAt", 0) for r in store.list_docs(f"users/{uid}/measureRuns", 200)] + [last.get("at", 0) if last else 0])
+    is_due = bool(prof.get("onboardingDone")) and store.now() >= snooze and (not started or store.now() - started >= 14 * DAY)
     lang = (prof.get("consent") or {}).get("language", "mixed")
     return {"due": is_due, "lastAt": last.get("at") if last else None, "language": lang}
 
@@ -77,13 +79,15 @@ def snooze(uid: str, days: int = 3) -> None:
     store.set(f"users/{uid}", {"research": {**(prof.get("research") or {}), "measureSnoozeUntil": store.now() + days * DAY}})
 
 
-def save_measure(uid: str, phq: list[int], gad: list[int], lang: str, ensure_alert) -> dict:
+def save_measure(uid: str, phq: list[int], gad: list[int], lang: str, ensure_alert, extra: dict | None = None,
+                 alert_sid: str = "") -> dict:
     """Store one questionnaire and apply the safety rules. ensure_alert(uid, sid, route, reason, quote, by) -> (id, created)."""
     if len(phq) != 9 or len(gad) != 7 or any(not isinstance(x, int) or not 0 <= x <= 3 for x in phq + gad):
         raise ValueError("PHQ-9 needs 9 answers and GAD-7 needs 7, each 0–3")
     pt, gt = sum(phq), sum(gad)
     mid = store.add(f"users/{uid}/measures", {"phq9": phq, "gad7": gad, "phqTotal": pt, "gadTotal": gt, "language": lang,
-                                              "phqBand": band(pt, PHQ_BANDS), "gadBand": band(gt, GAD_BANDS), "at": store.now()})
+                                              "phqBand": band(pt, PHQ_BANDS), "gadBand": band(gt, GAD_BANDS), "at": store.now(),
+                                              **(extra or {})})
     q9, route, reason = phq[8], None, ""
     if q9 >= SAFETY["q9_crisis"]:
         route, reason = "crisis", f"PHQ-9 question 9 (thoughts of being better off dead or self-harm): “{OPTIONS['en'][q9]}”"
@@ -93,7 +97,7 @@ def save_measure(uid: str, phq: list[int], gad: list[int], lang: str, ensure_ale
         route, reason = "counsellor", f"PHQ-9 total {pt} (severe range)"
     alert = None
     if route:
-        alert, _ = ensure_alert(uid, f"measure-{mid}", route, reason, "", by="phq9")
+        alert, _ = ensure_alert(uid, alert_sid or f"measure-{mid}", route, reason, "", by="phq9")
         store.set(f"users/{uid}/measures/{mid}", {"alertId": alert, "route": route})
     return {"id": mid, "route": route, "alertId": alert}
 
@@ -205,6 +209,8 @@ def rate_transcript(uid: str, sid: str, mode: str) -> dict | None:
     phq, gad = clamp(r["phq9"]), clamp(r["gad7"])
     heard = lambda xs: sum(x["score"] for x in xs if x["score"] >= 0)  # noqa: E731
     doc = {"uid": uid, "sessionId": sid, "mode": mode, "at": store.now(), "phq9": phq, "gad7": gad,
+           # questionnaire answers were spoken in this conversation: its words must never be a training feature
+           "hasMeasure": bool((store.get(f"sessions/{sid}") or {}).get("twoWeek")),
            "phqHeard": heard(phq), "gadHeard": heard(gad), "phqItems": sum(1 for x in phq if x["score"] >= 0),
            "gadItems": sum(1 for x in gad if x["score"] >= 0)}
     store.set(f"textRatings/{sid}", doc, merge=False)
@@ -234,7 +240,9 @@ def pairs() -> list[dict]:
                     "noise": (c.get("noise") or {}).get("label"), "ageBand": c.get("ageBand") or "not given",
                     "gender": c.get("gender") or "not given",
                     "damDepression": (c.get("dam") or {}).get("depression"), "damAnxiety": (c.get("dam") or {}).get("anxiety"),
-                    "textPhq": tr.get("phqHeard"), "textGad": tr.get("gadHeard"),
+                    "textPhq": None if tr.get("hasMeasure") else tr.get("phqHeard"),
+                    "textGad": None if tr.get("hasMeasure") else tr.get("gadHeard"),
+                    "measureSession": bool(tr.get("hasMeasure")),
                     "phq9": m.get("phqTotal"), "gad7": m.get("gadTotal"), "daysApart": round(abs(m["at"] - c["at"]) / DAY, 1)})
     return out
 
